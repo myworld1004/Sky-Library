@@ -17,7 +17,7 @@ export default function PointsPage() {
 
   return (
     <main className="space-y-5 p-4">
-      <h1 className="text-2xl font-extrabold">포인트</h1>
+      <h1 className="text-2xl font-extrabold">{child.avatar} {child.nickname}의 포인트</h1>
 
       <section className="rounded-3xl bg-sun-soft p-5 text-center shadow-sm">
         <p className="text-sm font-bold text-sky-ink/70">지금 가진 포인트</p>

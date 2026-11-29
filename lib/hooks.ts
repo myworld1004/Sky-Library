@@ -83,3 +83,8 @@ export function useMembers() {
     (snap) => rows<import("./repo").Member>(snap).sort((a, b) => a.joinedAt - b.joinedAt),
   );
 }
+
+/** 모든 아이의 기록 중 한 상태 (부모 메뉴의 인정 대기 등) */
+export function useAllRecordsByStatus(status: ReadingRecord["status"]) {
+  return useLive(() => query(paths.records(), where("status", "==", status)), `records:all:${status}`, rows<ReadingRecord>);
+}

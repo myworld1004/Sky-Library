@@ -7,8 +7,9 @@ import { CoverImage } from "@/components/CoverImage";
 import { Button, Field, formatDate, inputClass, Stars } from "@/components/ui";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { useMembers, useRecordsByStatus } from "@/lib/hooks";
+import { useAllRecordsByStatus, useMembers } from "@/lib/hooks";
 import {
+  addChild,
   approveRecord,
   changePin,
   createInvite,
@@ -21,7 +22,7 @@ import {
   updateRewardRule,
   verifyPin,
 } from "@/lib/repo";
-import type { ReadingRecord } from "@/lib/types";
+import type { Child, ReadingRecord } from "@/lib/types";
 
 export default function ParentPage() {
   const { parentUnlocked } = useApp();
@@ -72,7 +73,7 @@ function PinGate() {
 }
 
 function ParentMenu() {
-  const { child, lockParent } = useApp();
+  const { lockParent } = useApp();
   return (
     <main className="space-y-6 p-4">
       <div className="flex items-center justify-between">
@@ -81,8 +82,8 @@ function ParentMenu() {
           🔒 잠그기
         </Button>
       </div>
-      <ApprovalSection childId={child.id} />
-      <SpendSection childId={child.id} />
+      <ApprovalSection />
+      <SpendSection />
       <RuleSection />
       <ProfileSection />
       <PinSection />
@@ -100,10 +101,21 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-function ApprovalSection({ childId }: { childId: string }) {
-  const { toast, settings } = useApp();
-  const pending = useRecordsByStatus(childId, "pending")?.sort((a, b) => a.createdAt - b.createdAt);
-  const rejected = useRecordsByStatus(childId, "rejected")?.sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0));
+function KidTag({ kid }: { kid: Child | undefined }) {
+  if (!kid) return null;
+  return (
+    <span className="inline-block rounded-full bg-sky-soft px-2 py-0.5 text-xs font-bold text-sky-deep">
+      {kid.avatar} {kid.nickname}
+    </span>
+  );
+}
+
+function ApprovalSection() {
+  const { toast, settings, kids } = useApp();
+  const kidOf = (id: string) => kids.find((k) => k.id === id);
+  const many = kids.length > 1;
+  const pending = useAllRecordsByStatus("pending")?.sort((a, b) => a.createdAt - b.createdAt);
+  const rejected = useAllRecordsByStatus("rejected")?.sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0));
 
   async function approve(r: ReadingRecord) {
     let milestones;
@@ -114,7 +126,8 @@ function ApprovalSection({ childId }: { childId: string }) {
     }
     if (milestones.length) {
       const total = milestones.reduce((s, m) => s + m.points, 0);
-      toast(`🎉 ${milestones.at(-1)!.threshold}권 달성! ${total.toLocaleString()}P를 지급했어요.`);
+      const who = many ? `${kidOf(r.childId)?.nickname ?? ""} ` : "";
+      toast(`🎉 ${who}${milestones.at(-1)!.threshold}권 달성! ${total.toLocaleString()}P를 지급했어요.`);
     } else {
       toast(`‘${r.title}’ 인정 완료`);
     }
@@ -132,6 +145,7 @@ function ApprovalSection({ childId }: { childId: string }) {
                 <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
               </div>
               <div className="min-w-0 flex-1 space-y-1">
+                {many && <KidTag kid={kidOf(r.childId)} />}
                 <p className="font-bold leading-snug">{r.title}</p>
                 <p className="text-xs text-sky-ink/60">
                   {r.authors.join(", ")} · {formatDate(r.readDate)}
@@ -160,7 +174,10 @@ function ApprovalSection({ childId }: { childId: string }) {
           <ul className="mt-2 divide-y divide-sky-main/10">
             {rejected.map((r) => (
               <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
-                <span className="truncate">{r.title}</span>
+                <span className="truncate">
+                  {many && `${kidOf(r.childId)?.nickname ?? ""} · `}
+                  {r.title}
+                </span>
                 <button className="shrink-0 font-bold text-sky-deep" onClick={() => approve(r)}>
                   다시 인정
                 </button>
@@ -173,8 +190,10 @@ function ApprovalSection({ childId }: { childId: string }) {
   );
 }
 
-function SpendSection({ childId }: { childId: string }) {
-  const { toast, child } = useApp();
+function SpendSection() {
+  const { toast, kids, child: current } = useApp();
+  const [childId, setChildId] = useState(current.id);
+  const child = kids.find((k) => k.id === childId) ?? current;
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -184,7 +203,7 @@ function SpendSection({ childId }: { childId: string }) {
     setError(null);
     try {
       await spendPoints(childId, Number(amount), reason);
-      toast(`${Number(amount).toLocaleString()}P를 사용했어요.`);
+      toast(`${kids.length > 1 ? `${child.nickname} ` : ""}${Number(amount).toLocaleString()}P를 사용했어요.`);
       setAmount("");
       setReason("");
     } catch (err) {
@@ -194,7 +213,25 @@ function SpendSection({ childId }: { childId: string }) {
 
   return (
     <Card title="포인트 사용 (가족 보상 교환)">
-      <p className="mb-3 font-semibold">잔액 ⭐ {child.balance.toLocaleString()}P</p>
+      {kids.length > 1 && (
+        <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="누구 포인트">
+          {kids.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              role="radio"
+              aria-checked={k.id === childId}
+              onClick={() => setChildId(k.id)}
+              className={`rounded-full px-3 py-1.5 text-sm font-bold ${k.id === childId ? "bg-sky-main text-white" : "bg-sky-soft text-sky-ink/70"}`}
+            >
+              {k.avatar} {k.nickname}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mb-3 font-semibold">
+        {kids.length > 1 && `${child.nickname} `}잔액 ⭐ {child.balance.toLocaleString()}P
+      </p>
       <form onSubmit={submit} className="space-y-3">
         <Field label="무엇으로 바꿨나요?">
           <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 새 책 한 권, 놀이공원" maxLength={40} />
@@ -250,29 +287,86 @@ function RuleSection() {
 }
 
 function ProfileSection() {
-  const { child, toast } = useApp();
-  const [nickname, setNickname] = useState(child.nickname);
-  const [avatar, setAvatar] = useState(child.avatar);
+  const { kids } = useApp();
+  const [adding, setAdding] = useState(false);
   return (
-    <Card title="아이 프로필">
-      <form
-        className="space-y-3"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!nickname.trim()) return;
-          await updateChild(child.id, { nickname: nickname.trim(), avatar });
-          toast("프로필을 저장했어요.");
-        }}
-      >
-        <Field label="이름(별명)">
-          <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} />
-        </Field>
-        <AvatarPicker value={avatar} onChange={setAvatar} />
-        <Button type="submit" variant="secondary" className="w-full">
-          저장
-        </Button>
-      </form>
+    <Card title={kids.length > 1 ? `아이 프로필 (${kids.length}명)` : "아이 프로필"}>
+      <div className="space-y-5">
+        {kids.map((k) => (
+          <ChildEditor key={k.id} kid={k} />
+        ))}
+        {adding ? (
+          <NewChild onDone={() => setAdding(false)} />
+        ) : (
+          <Button variant="secondary" className="w-full" onClick={() => setAdding(true)}>
+            ➕ 아이 추가하기
+          </Button>
+        )}
+      </div>
     </Card>
+  );
+}
+
+function ChildEditor({ kid }: { kid: Child }) {
+  const { toast } = useApp();
+  const [nickname, setNickname] = useState(kid.nickname);
+  const [avatar, setAvatar] = useState(kid.avatar);
+  return (
+    <form
+      className="space-y-3 border-b border-sky-main/10 pb-5"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!nickname.trim()) return;
+        await updateChild(kid.id, { nickname: nickname.trim(), avatar });
+        toast("프로필을 저장했어요.");
+      }}
+    >
+      <Field label="이름(별명)">
+        <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} />
+      </Field>
+      <AvatarPicker value={avatar} onChange={setAvatar} />
+      <p className="text-xs text-sky-ink/55">
+        {kid.countedBooks}권 읽음 · ⭐{kid.balance.toLocaleString()}P
+      </p>
+      <Button type="submit" variant="secondary" className="w-full">
+        저장
+      </Button>
+    </form>
+  );
+}
+
+function NewChild({ onDone }: { onDone: () => void }) {
+  const { toast } = useApp();
+  const [nickname, setNickname] = useState("");
+  const [avatar, setAvatar] = useState("🐰");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="space-y-3 rounded-2xl bg-sky-soft p-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setError(null);
+        try {
+          await addChild({ nickname, avatar });
+          toast(`${nickname.trim()}의 책장을 만들었어요.`);
+          onDone();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "추가하지 못했어요.");
+        }
+      }}
+    >
+      <Field label="새 아이 이름(별명)">
+        <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} required />
+      </Field>
+      <AvatarPicker value={avatar} onChange={setAvatar} />
+      {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="secondary" onClick={onDone}>
+          취소
+        </Button>
+        <Button type="submit">추가</Button>
+      </div>
+    </form>
   );
 }
 
