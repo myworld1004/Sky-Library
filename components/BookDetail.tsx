@@ -71,6 +71,11 @@ export function BookDetail({ record, onClose }: { record: ReadingRecord; onClose
         </dl>
       </div>
 
+      {record.decidedBy && record.status !== "pending" && (
+        <p className="mt-3 text-xs text-sky-ink/55">
+          {record.decidedBy} 님이 {record.status === "approved" ? "인정했어요" : "인정하지 않았어요"}
+        </p>
+      )}
       {record.status === "approved" && !record.counted && (
         <p className="mt-4 rounded-2xl bg-sky-soft px-4 py-3 text-sm">다시 읽은 책이라 기록만 남고 권수에는 들어가지 않아요.</p>
       )}

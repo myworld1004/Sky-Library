@@ -32,6 +32,7 @@ export interface ReadingRecord {
   counted: boolean;
   createdAt: number;
   decidedAt: number | null;
+  decidedBy?: string | null; // 인정/거절한 가족의 이메일
 }
 
 export interface Child {
@@ -61,6 +62,7 @@ export interface PointEntry {
   kind: PointKind;
   reason: string;
   createdAt: number;
+  by?: string; // 사용 처리한 가족의 이메일
 }
 
 /** 달성 구간 이력. id = `${childId}:${threshold}` 로 중복 지급을 막는다 */

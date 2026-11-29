@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -22,9 +23,12 @@ import {
 } from "./types";
 
 /**
- * 저장소: Firestore 의 families/{가족 계정 uid}/… 아래에 모든 기록을 둔다.
- * 아이 폰과 엄마 폰이 같은 가족 계정으로 로그인하면 같은 책장을 실시간으로 본다.
+ * 저장소: Firestore 의 families/{가족 ID}/… 아래에 모든 기록을 둔다.
+ * 가족 ID = 책장을 처음 만든 사람의 uid. 다른 가족은 초대 코드로 들어와 members 에 등록된다.
  *
+ *   users/{uid}                         내가 속한 가족 ID
+ *   invites/{code}                      초대 코드 (7일 유효)
+ *   families/{fid}/members/{uid}        가족 구성원 (이메일·참여일)
  *   families/{uid}/meta/settings        PIN·보상 규칙
  *   families/{uid}/children/{childId}   프로필 + 권수·잔액·지급한 구간
  *   families/{uid}/records/{id}         독서 기록 (표지 사진 포함)
@@ -33,10 +37,22 @@ import {
  *   families/{uid}/readKeys/{childId_hash}  다시 읽은 책 판정용
  */
 
+let currentFamily: string | null = null;
+
+/** 로그인 후 어느 가족 책장을 볼지 정한다 (AppProvider 가 호출) */
+export function setFamily(id: string | null) {
+  currentFamily = id;
+}
+
 export function familyId(): string {
-  const uid = getFirebaseAuth().currentUser?.uid;
-  if (!uid) throw new Error("로그인이 필요해요.");
-  return uid;
+  if (!currentFamily) throw new Error("가족 책장이 정해지지 않았어요.");
+  return currentFamily;
+}
+
+function me() {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) throw new Error("로그인이 필요해요.");
+  return user;
 }
 
 export const paths = {
@@ -48,6 +64,7 @@ export const paths = {
   points: () => collection(getDb(), "families", familyId(), "points"),
   milestones: () => collection(getDb(), "families", familyId(), "milestones"),
   readKey: (id: string) => doc(getDb(), "families", familyId(), "readKeys", id),
+  members: () => collection(getDb(), "families", familyId(), "members"),
 };
 
 const newId = () => crypto.randomUUID();
@@ -114,11 +131,11 @@ export async function updateChild(id: string, patch: Pick<Child, "nickname" | "a
 
 // ───────── 독서 기록 ─────────
 
-export type NewRecordInput = Omit<ReadingRecord, "id" | "status" | "counted" | "createdAt" | "decidedAt">;
+export type NewRecordInput = Omit<ReadingRecord, "id" | "status" | "counted" | "createdAt" | "decidedAt" | "decidedBy">;
 
 export async function addRecord(input: NewRecordInput): Promise<string> {
   const id = newId();
-  const record: ReadingRecord = { ...input, id, status: "pending", counted: false, createdAt: Date.now(), decidedAt: null };
+  const record: ReadingRecord = { ...input, id, status: "pending", counted: false, createdAt: Date.now(), decidedAt: null, decidedBy: null };
   await settle(setDoc(paths.record(id), record));
   return id;
 }
@@ -182,7 +199,7 @@ export async function approveRecord(id: string): Promise<Milestone[]> {
 
     const counted = !keySnap.exists();
     const now = Date.now();
-    tx.update(recordRef, { status: "approved", counted, decidedAt: now });
+    tx.update(recordRef, { status: "approved", counted, decidedAt: now, decidedBy: me().email ?? "" });
     if (!counted) return [];
 
     tx.set(keyRef, { recordId: id });
@@ -214,7 +231,7 @@ export async function rejectRecord(id: string) {
   await runTransaction(db, async (tx) => {
     const snap = await tx.get(paths.record(id));
     if (!snap.exists() || (snap.data() as ReadingRecord).status === "approved") return;
-    tx.update(paths.record(id), { status: "rejected", counted: false, decidedAt: Date.now() });
+    tx.update(paths.record(id), { status: "rejected", counted: false, decidedAt: Date.now(), decidedBy: me().email ?? "" });
   });
 }
 
@@ -230,7 +247,7 @@ export async function spendPoints(childId: string, amount: number, reason: strin
     const snap = await tx.get(childRef);
     const current = snap.exists() ? (snap.data() as Child).balance : 0;
     if (amount > current) throw new Error(`잔액(${current.toLocaleString()}P)보다 많이 쓸 수 없어요.`);
-    const entry: PointEntry = { id: newId(), childId, amount: -amount, kind: "spend", reason: memo, createdAt: Date.now() };
+    const entry: PointEntry = { id: newId(), childId, amount: -amount, kind: "spend", reason: memo, createdAt: Date.now(), by: me().email ?? "" };
     tx.set(doc(paths.points(), entry.id), entry);
     tx.update(childRef, { balance: current - amount });
   });
@@ -240,4 +257,105 @@ export async function markCelebrated(ids: string[]) {
   const batch = writeBatch(getDb());
   for (const id of ids) batch.update(doc(paths.milestones(), id), { celebrated: true });
   await batch.commit();
+}
+
+// ───────── 가족 구성원·초대 ─────────
+
+export interface Member {
+  uid: string;
+  email: string;
+  joinedAt: number;
+  inviteCode: string | null;
+}
+
+export interface Invite {
+  code: string;
+  familyId: string;
+  createdBy: string;
+  expiresAt: number;
+}
+
+const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 헷갈리는 0·O·1·I 제외
+
+export function normalizeCode(raw: string) {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+async function registerMember(fid: string, inviteCode: string | null) {
+  const user = me();
+  const member: Member = { uid: user.uid, email: user.email ?? "", joinedAt: Date.now(), inviteCode };
+  await setDoc(doc(getDb(), "families", fid, "members", user.uid), member);
+  await setDoc(doc(getDb(), "users", user.uid), { familyId: fid });
+}
+
+/**
+ * 로그인한 사람의 가족 ID 찾기. 없으면 null (새로 만들거나 초대 코드로 참여해야 함).
+ * 초대 기능 전에 만든 책장(가족 ID = 내 uid)도 그대로 이어서 쓴다.
+ */
+export async function resolveFamily(): Promise<string | null> {
+  const user = me();
+  const db = getDb();
+  const mine = await getDoc(doc(db, "users", user.uid));
+  if (mine.exists()) {
+    const fid = mine.data().familyId as string;
+    try {
+      const member = await getDoc(doc(db, "families", fid, "members", user.uid));
+      if (member.exists() || fid === user.uid) return fid;
+    } catch {
+      // 가족에서 빠졌으면 읽기가 거부된다
+    }
+    return null;
+  }
+  const legacy = await getDoc(doc(db, "families", user.uid, "meta", "settings"));
+  if (legacy.exists()) {
+    await registerMember(user.uid, null);
+    return user.uid;
+  }
+  return null;
+}
+
+/** 새 가족 책장 만들기: 가족 ID = 내 uid */
+export async function createFamily(input: { pin: string; nickname: string; avatar: string }): Promise<string> {
+  const uid = me().uid;
+  setFamily(uid);
+  await registerMember(uid, null);
+  await setup(input);
+  return uid;
+}
+
+/** 초대 코드로 가족 책장에 들어가기 */
+export async function joinFamily(rawCode: string): Promise<string> {
+  const code = normalizeCode(rawCode);
+  if (code.length !== 8) throw new Error("초대 코드 8자리를 확인해주세요.");
+  const snap = await getDoc(doc(getDb(), "invites", code)).catch(() => null);
+  if (!snap?.exists()) throw new Error("없는 초대 코드예요. 다시 확인해주세요.");
+  const invite = snap.data() as Invite;
+  if (invite.expiresAt < Date.now()) throw new Error("기간이 지난 초대 코드예요. 새 코드를 받아주세요.");
+  await registerMember(invite.familyId, code);
+  return invite.familyId;
+}
+
+/** 초대 코드 만들기 (7일 유효, 여러 명이 같은 코드로 들어올 수 있음) */
+export async function createInvite(): Promise<Invite> {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join("");
+  const invite: Invite = { code, familyId: familyId(), createdBy: me().email ?? "", expiresAt: Date.now() + INVITE_TTL_MS };
+  await setDoc(doc(getDb(), "invites", code), invite);
+  return invite;
+}
+
+/** 가족에서 내보내기 (책장을 만든 사람은 내보낼 수 없음) */
+export async function removeMember(uid: string) {
+  if (uid === familyId()) throw new Error("책장을 만든 사람은 내보낼 수 없어요.");
+  await deleteDoc(doc(paths.members(), uid));
+}
+
+/** 내가 이 가족 책장에서 나가기 */
+export async function leaveFamily() {
+  const user = me();
+  const fid = familyId();
+  if (fid === user.uid) throw new Error("책장을 만든 사람은 나갈 수 없어요.");
+  await deleteDoc(doc(getDb(), "families", fid, "members", user.uid));
+  await deleteDoc(doc(getDb(), "users", user.uid));
 }

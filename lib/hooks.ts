@@ -12,6 +12,8 @@ import { useEffect, useState } from "react";
 import { paths } from "./repo";
 import type { Child, Milestone, PointEntry, ReadingRecord } from "./types";
 
+export const FAMILY_LOST = "sky:family-lost";
+
 /** Firestore 문서/쿼리를 실시간으로 구독한다. 첫 응답 전에는 undefined */
 function useLive<T>(make: () => Query | DocumentReference | null, key: string, map: (snap: unknown) => T): T | undefined {
   const [state, setState] = useState<{ key: string; value: T } | undefined>(undefined);
@@ -19,9 +21,11 @@ function useLive<T>(make: () => Query | DocumentReference | null, key: string, m
     const target = make();
     if (!target) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 문서·쿼리 공용 구독
-    return onSnapshot(target as any, (snap: unknown) => setState({ key, value: map(snap) }), (err) =>
-      console.error("실시간 구독 오류", err),
-    );
+    return onSnapshot(target as any, (snap: unknown) => setState({ key, value: map(snap) }), (err) => {
+      // 가족에서 내보내지면 접근이 거부된다 → 처음 화면으로 돌아가게 알림
+      if (err.code === "permission-denied") window.dispatchEvent(new Event(FAMILY_LOST));
+      else console.error("실시간 구독 오류", err);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key 가 바뀔 때만 다시 구독
   }, [key]);
   return state?.key === key ? state.value : undefined;
@@ -70,4 +74,12 @@ export function useSettings() {
     const s = snap as DocSnap;
     return s.exists() ? (s.data() as import("./types").Settings) : null;
   });
+}
+
+export function useMembers() {
+  return useLive(
+    () => query(paths.members()),
+    "members",
+    (snap) => rows<import("./repo").Member>(snap).sort((a, b) => a.joinedAt - b.joinedAt),
+  );
 }

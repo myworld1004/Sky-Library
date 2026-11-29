@@ -7,10 +7,14 @@ import { CoverImage } from "@/components/CoverImage";
 import { Button, Field, formatDate, inputClass, Stars } from "@/components/ui";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { useRecordsByStatus } from "@/lib/hooks";
+import { useMembers, useRecordsByStatus } from "@/lib/hooks";
 import {
   approveRecord,
   changePin,
+  createInvite,
+  leaveFamily,
+  removeMember,
+  type Invite,
   rejectRecord,
   spendPoints,
   updateChild,
@@ -303,21 +307,107 @@ function PinSection() {
 }
 
 function AccountSection() {
-  const { user } = useApp();
+  const { user, familyId, resetFamily, toast } = useApp();
+  const members = useMembers();
+  const [invite, setInvite] = useState<Invite | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const isOwner = user.uid === familyId;
+
+  async function makeInvite() {
+    setError(null);
+    try {
+      setInvite(await createInvite());
+    } catch {
+      setError("초대 코드를 만들지 못했어요. 인터넷 연결을 확인해주세요.");
+    }
+  }
+
+  async function share(inv: Invite) {
+    const url = `${window.location.origin}/?invite=${inv.code}`;
+    const text = `Sky Library 가족 책장 초대 코드: ${inv.code}\n아래 주소를 열고, 내 이메일로 계정을 만든 뒤 코드를 넣어주세요.\n${url}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "Sky Library 초대", text });
+      else {
+        await navigator.clipboard.writeText(text);
+        toast("초대 내용을 복사했어요.");
+      }
+    } catch {
+      // 공유 창을 닫은 경우
+    }
+  }
+
   return (
-    <Card title="가족 계정">
-      <p className="mb-3 text-sm text-sky-ink/70">
-        {user.email} 으로 로그인되어 있어요. 아이 폰과 엄마 폰에서 같은 계정으로 로그인하면 같은 책장이 보여요.
+    <Card title="가족 구성원">
+      <ul className="mb-4 divide-y divide-sky-main/10">
+        {(members ?? []).map((m) => (
+          <li key={m.uid} className="flex items-center justify-between gap-2 py-2.5">
+            <div className="min-w-0">
+              <p className="truncate font-semibold">
+                {m.email || "(이메일 없음)"}
+                {m.uid === user.uid && <span className="ml-1 text-xs text-sky-deep">(나)</span>}
+              </p>
+              <p className="text-xs text-sky-ink/55">{m.uid === familyId ? "책장을 만든 사람" : `${new Date(m.joinedAt).toLocaleDateString("ko-KR")} 참여`}</p>
+            </div>
+            {isOwner && m.uid !== familyId && (
+              <button
+                className="shrink-0 text-sm font-bold text-berry"
+                onClick={async () => {
+                  if (!confirm(`${m.email} 님을 가족 책장에서 내보낼까요?`)) return;
+                  await removeMember(m.uid);
+                  toast("내보냈어요.");
+                }}
+              >
+                내보내기
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      {invite ? (
+        <div className="mb-4 space-y-3 rounded-2xl bg-sky-soft p-4 text-center">
+          <p className="text-sm text-sky-ink/70">이 코드를 가족에게 알려주세요</p>
+          <p className="text-3xl font-extrabold tracking-[0.25em]" aria-label={`초대 코드 ${invite.code.split("").join(" ")}`}>
+            {invite.code}
+          </p>
+          <p className="text-xs text-sky-ink/55">{new Date(invite.expiresAt).toLocaleDateString("ko-KR")}까지 쓸 수 있어요</p>
+          <Button className="w-full" onClick={() => share(invite)}>
+            📤 초대 보내기 (카톡·문자)
+          </Button>
+        </div>
+      ) : (
+        <Button variant="secondary" className="mb-4 w-full" onClick={makeInvite}>
+          💌 가족 초대 코드 만들기
+        </Button>
+      )}
+      {error && <p className="mb-3 text-sm font-semibold text-berry">{error}</p>}
+
+      <p className="mb-3 text-xs text-sky-ink/55">
+        초대받은 가족은 자기 이메일로 계정을 만든 뒤 코드를 넣으면 같은 책장을 봐요. 아이 폰은 부모 중 한 명의 계정으로 로그인해도 돼요.
       </p>
-      <Button
-        variant="danger"
-        className="w-full"
-        onClick={() => {
-          if (confirm("이 폰에서 로그아웃할까요? 기록은 지워지지 않아요.")) signOut(getFirebaseAuth());
-        }}
-      >
-        이 폰에서 로그아웃
-      </Button>
+
+      <div className="grid gap-2">
+        {!isOwner && (
+          <Button
+            variant="danger"
+            onClick={async () => {
+              if (!confirm("이 가족 책장에서 나갈까요? 기록은 그대로 남아요.")) return;
+              await leaveFamily();
+              resetFamily();
+            }}
+          >
+            이 책장에서 나가기
+          </Button>
+        )}
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (confirm(`${user.email} — 이 폰에서 로그아웃할까요? 기록은 지워지지 않아요.`)) signOut(getFirebaseAuth());
+          }}
+        >
+          이 폰에서 로그아웃
+        </Button>
+      </div>
     </Card>
   );
 }

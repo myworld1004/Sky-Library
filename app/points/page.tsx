@@ -57,7 +57,10 @@ export default function PointsPage() {
               <li key={e.id} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
                   <p className="font-semibold">{e.reason}</p>
-                  <p className="text-xs text-sky-ink/55">{dateText(e.createdAt)}</p>
+                  <p className="text-xs text-sky-ink/55">
+                    {dateText(e.createdAt)}
+                    {e.by ? ` · ${e.by.split("@")[0]}` : ""}
+                  </p>
                 </div>
                 <span className={`font-extrabold ${e.amount > 0 ? "text-leaf" : "text-berry"}`}>
                   {e.amount > 0 ? "+" : ""}
