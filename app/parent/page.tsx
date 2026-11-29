@@ -20,6 +20,7 @@ import {
   createInvite,
   leaveFamily,
   removeMember,
+  resetChild,
   setStartingBooks,
   type Invite,
   rejectRecord,
@@ -97,6 +98,7 @@ function ParentMenu() {
       <ExportSection />
       <ProfileSection />
       <PinSection />
+      <ResetSection />
       <AccountSection />
     </main>
   );
@@ -529,6 +531,100 @@ function NewChild({ onDone }: { onDone: () => void }) {
         <Button type="submit">추가</Button>
       </div>
     </form>
+  );
+}
+
+function ResetSection() {
+  const { kids, toast } = useApp();
+  const [target, setTarget] = useState<Child | null>(null);
+  return (
+    <Card title="기록 초기화">
+      <p className="mb-3 text-sm text-sky-ink/70">
+        한 아이의 책 기록, 읽은 권수, 포인트, 배지, 앱 쓰기 전 권수를 모두 지우고 처음부터 시작해요. 아이 프로필과 다른 아이 기록은 그대로예요.
+      </p>
+      <div className="grid gap-2">
+        {kids.map((k) => (
+          <Button key={k.id} variant="danger" onClick={() => setTarget(k)}>
+            {k.avatar} {k.nickname} 기록 초기화
+          </Button>
+        ))}
+      </div>
+      {target && <ResetSheet kid={target} onClose={() => setTarget(null)} onDone={(msg) => { setTarget(null); toast(msg); }} />}
+    </Card>
+  );
+}
+
+function ResetSheet({ kid, onClose, onDone }: { kid: Child; onClose: () => void; onDone: (message: string) => void }) {
+  const [backedUp, setBackedUp] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState<"backup" | "reset" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const phrase = `${kid.nickname} 초기화`;
+
+  async function backup() {
+    setError(null);
+    setBusy("backup");
+    try {
+      const result = await saveFile(backupFileName("backup"), JSON.stringify(await loadEverything()), "application/json");
+      if (result !== "cancelled") setBackedUp(true);
+    } catch {
+      setError("백업을 만들지 못했어요. 인터넷 연결을 확인해주세요.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function reset() {
+    setError(null);
+    setBusy("reset");
+    try {
+      await resetChild(kid.id);
+      onDone(`${kid.nickname}의 기록을 초기화했어요.`);
+    } catch {
+      setError("초기화하지 못했어요. 인터넷 연결을 확인하고 다시 해주세요.");
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Sheet title={`${kid.nickname} 기록 초기화`} onClose={onClose}>
+      <ul className="space-y-1 rounded-2xl bg-berry/5 p-4 text-sm">
+        <li>📚 책 기록과 표지 사진 — <b>모두 지워져요</b></li>
+        <li>📖 읽은 권수 {kid.countedBooks}권 → 0권</li>
+        <li>⭐ 포인트 {kid.balance.toLocaleString()}P와 내역 → 0P</li>
+        <li>🏅 배지 → 없음 (보상은 다시 처음부터)</li>
+      </ul>
+      <p className="mt-2 text-xs text-sky-ink/60">되돌릴 수 없어요. 아래 백업 파일이 있으면 ‘백업 파일로 복원’으로 되살릴 수 있어요.</p>
+
+      <div className="mt-4 space-y-3">
+        <div>
+          <p className="mb-1.5 text-sm font-bold">1. 먼저 백업 저장</p>
+          {backedUp ? (
+            <p className="rounded-2xl bg-leaf/10 px-4 py-3 text-sm font-semibold text-leaf">✔ 백업을 저장했어요</p>
+          ) : (
+            <>
+              <Button variant="secondary" className="w-full" disabled={!!busy} onClick={backup}>
+                💾 {busy === "backup" ? "만드는 중…" : "전체 백업 저장하기"}
+              </Button>
+              <button type="button" className="mt-1 w-full text-xs text-sky-ink/50" onClick={() => setBackedUp(true)}>
+                백업 없이 진행 (되살릴 수 없어요)
+              </button>
+            </>
+          )}
+        </div>
+        {backedUp && (
+          <div>
+            <Field label={`2. 확인을 위해 ‘${phrase}’라고 적어주세요`}>
+              <input className={inputClass} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={phrase} autoComplete="off" />
+            </Field>
+            <Button variant="danger" className="mt-3 w-full" disabled={typed.trim() !== phrase || !!busy} onClick={reset}>
+              {busy === "reset" ? "초기화하는 중…" : "초기화하기"}
+            </Button>
+          </div>
+        )}
+        {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+      </div>
+    </Sheet>
   );
 }
 

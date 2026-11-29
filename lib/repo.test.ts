@@ -7,6 +7,7 @@ import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  resetChild,
   setStartingBooks,
   applyRestore,
   loadEverything,
@@ -185,6 +186,32 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     await expect(spendPoints(first, 100, "과자")).rejects.toThrow(/잔액/);
     await spendPoints(second, 1000, "과자");
     expect(((await getDoc(paths.child(second))).data() as Child).balance).toBe(4000);
+  });
+
+  it("아이별 초기화: 그 아이만 처음 상태, 형제 기록은 그대로, 다시 시작하면 보상도 다시", async () => {
+    await updateRewardRule(2, 5000);
+    const sibling = await addChild({ nickname: "바다", avatar: "🐳" });
+    const same = { title: "구름빵", authors: ["백희나"] };
+    await approveRecord(await addRecord(book(same)));
+    await readAndApprove(1);
+    await addRecord(book()); // 확인 중인 책도 지워짐
+    await spendPoints(childId, 1000, "과자");
+    await setStartingBooks(childId, 10);
+    await approveRecord(await addRecord(book({ childId: sibling })));
+    expect(await child()).toMatchObject({ countedBooks: 12, balance: 4000 });
+
+    const removed = await resetChild(childId);
+    expect(removed).toEqual({ records: 3, points: 2, milestones: 1 });
+    expect(await child()).toMatchObject({ countedBooks: 0, balance: 0, achieved: [], startingBooks: 0 });
+    const left = (await getDocs(paths.records())).docs.map((d) => d.data());
+    expect(left.every((r) => r.childId === sibling)).toBe(true);
+    expect(((await getDoc(paths.child(sibling))).data() as Child).countedBooks).toBe(1);
+
+    // 같은 책을 다시 기록하면 새로 셈, 2권이 되면 보상도 다시
+    await approveRecord(await addRecord(book(same)));
+    const m = await approveRecord(await addRecord(book()));
+    expect(m.map((x) => x.threshold)).toEqual([2]);
+    expect(await child()).toMatchObject({ countedBooks: 2, balance: 5000 });
   });
 
   describe("앱 쓰기 전에 읽은 책", () => {
