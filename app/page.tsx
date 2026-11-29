@@ -6,7 +6,7 @@ import { useApp } from "@/components/AppProvider";
 import { BookDetail } from "@/components/BookDetail";
 import { CoverImage } from "@/components/CoverImage";
 import { StatusBadge } from "@/components/StatusBadge";
-import { inputClass, ProgressBar } from "@/components/ui";
+import { inputClass, ProgressBar, Sheet } from "@/components/ui";
 import { useRecords } from "@/lib/hooks";
 import { nextGoal } from "@/lib/rewards";
 import type { ReadingRecord } from "@/lib/types";
@@ -21,7 +21,8 @@ const sorters: Record<Sort, (a: ReadingRecord, b: ReadingRecord) => number> = {
 };
 
 export default function ShelfPage() {
-  const { child, settings } = useApp();
+  const { child, kids, selectChild, settings } = useApp();
+  const [switching, setSwitching] = useState(false);
   const records = useRecords(child.id);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
@@ -46,9 +47,22 @@ export default function ShelfPage() {
     <main className="space-y-5 p-4">
       <header className="rounded-3xl bg-gradient-to-br from-sky-main to-sky-deep p-5 text-white shadow-md">
         <div className="flex items-center gap-3">
-          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-white/20 text-4xl" aria-hidden>
-            {child.avatar}
-          </span>
+          {kids.length > 1 ? (
+            <button
+              onClick={() => setSwitching(true)}
+              aria-label={`${child.nickname} — 다른 아이 책장 보기`}
+              className="relative grid h-14 w-14 place-items-center rounded-2xl bg-white/20 text-4xl"
+            >
+              {child.avatar}
+              <span className="absolute -bottom-1 -right-1 grid h-6 w-6 place-items-center rounded-full bg-sun text-xs text-sky-ink" aria-hidden>
+                ⇄
+              </span>
+            </button>
+          ) : (
+            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-white/20 text-4xl" aria-hidden>
+              {child.avatar}
+            </span>
+          )}
           <div>
             <p className="text-sm opacity-85">{child.nickname}의 책장</p>
             <p className="text-3xl font-extrabold">
@@ -127,6 +141,28 @@ export default function ShelfPage() {
       )}
 
       {open && <BookDetail record={open} onClose={() => setOpenId(null)} />}
+      {switching && (
+        <Sheet title="누구 책장을 볼까요?" onClose={() => setSwitching(false)}>
+          <ul className="grid grid-cols-2 gap-3">
+            {kids.map((k) => (
+              <li key={k.id}>
+                <button
+                  onClick={() => {
+                    selectChild(k.id);
+                    setSwitching(false);
+                  }}
+                  aria-current={k.id === child.id}
+                  className={`w-full rounded-2xl p-4 text-center ${k.id === child.id ? "bg-sky-main/15 ring-2 ring-sky-main" : "bg-sky-soft"}`}
+                >
+                  <span className="block text-4xl" aria-hidden>{k.avatar}</span>
+                  <span className="mt-1 block font-extrabold">{k.nickname}</span>
+                  <span className="text-xs text-sky-ink/60">{k.countedBooks}권 · ⭐{k.balance.toLocaleString()}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Sheet>
+      )}
     </main>
   );
 }

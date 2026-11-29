@@ -7,6 +7,7 @@ import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  addChild,
   addRecord,
   createFamily,
   createInvite,
@@ -158,6 +159,27 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     const ours = paths.child(childId).path;
     await newUser();
     await expect(getDoc(doc(getDb(), ours))).rejects.toMatchObject({ code: "permission-denied" });
+  });
+
+  it("아이 두 명: 권수·포인트·보상이 따로 계산되고, 같은 책도 각자 셈", async () => {
+    await updateRewardRule(2, 5000);
+    const first = childId;
+    const second = await addChild({ nickname: "바다", avatar: "🐳" });
+    await expect(addChild({ nickname: "바다", avatar: "🐳" })).rejects.toThrow(/같은 이름/);
+
+    const same = { title: "구름빵", authors: ["백희나"] };
+    await approveRecord(await addRecord(book({ ...same, childId: first })));
+    await approveRecord(await addRecord(book({ ...same, childId: second })));
+    await approveRecord(await addRecord(book({ childId: second })));
+
+    const a = (await getDoc(paths.child(first))).data() as Child;
+    const b = (await getDoc(paths.child(second))).data() as Child;
+    expect(a).toMatchObject({ countedBooks: 1, balance: 0 });
+    expect(b).toMatchObject({ countedBooks: 2, balance: 5000, achieved: [2] });
+
+    await expect(spendPoints(first, 100, "과자")).rejects.toThrow(/잔액/);
+    await spendPoints(second, 1000, "과자");
+    expect(((await getDoc(paths.child(second))).data() as Child).balance).toBe(4000);
   });
 
   describe("가족 초대", () => {

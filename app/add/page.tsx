@@ -16,7 +16,7 @@ import { addRecord } from "@/lib/repo";
 type Step = { kind: "start"; note?: string } | { kind: "form"; form: BookFormValues } | { kind: "done"; title: string };
 
 export default function AddPage() {
-  const { child } = useApp();
+  const { child, kids } = useApp();
   const [step, setStep] = useState<Step>({ kind: "start" });
 
   async function onPhoto(file: File) {
@@ -35,7 +35,7 @@ export default function AddPage() {
   return (
     <main className="space-y-5 p-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-extrabold">책 추가</h1>
+        <h1 className="text-2xl font-extrabold">{kids.length > 1 ? `${child.avatar} ${child.nickname}의 책 추가` : "책 추가"}</h1>
         {step.kind === "form" && (
           <button onClick={() => setStep({ kind: "start" })} className="text-sm font-semibold text-sky-ink/60">
             처음부터

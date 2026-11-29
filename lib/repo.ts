@@ -359,3 +359,18 @@ export async function leaveFamily() {
   await deleteDoc(doc(getDb(), "families", fid, "members", user.uid));
   await deleteDoc(doc(getDb(), "users", user.uid));
 }
+
+// ───────── 아이 여러 명 ─────────
+
+export async function addChild(input: { nickname: string; avatar: string }): Promise<string> {
+  const nickname = input.nickname.trim();
+  if (!nickname) throw new Error("아이 이름(별명)을 적어주세요.");
+  const existing = await getDocs(paths.children());
+  if (existing.docs.some((d) => (d.data() as Child).nickname === nickname)) {
+    throw new Error("같은 이름의 아이가 이미 있어요.");
+  }
+  const id = newId();
+  const child: Child = { id, nickname, avatar: input.avatar, createdAt: Date.now(), countedBooks: 0, balance: 0, achieved: [] };
+  await setDoc(paths.child(id), child);
+  return id;
+}
