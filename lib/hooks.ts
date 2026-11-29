@@ -88,3 +88,11 @@ export function useMembers() {
 export function useAllRecordsByStatus(status: ReadingRecord["status"]) {
   return useLive(() => query(paths.records(), where("status", "==", status)), `records:all:${status}`, rows<ReadingRecord>);
 }
+
+/** 책장 주인 uid (주인 정보가 없는 예전 책장은 가족 ID) */
+export function useOwnerUid(familyId: string) {
+  return useLive(() => paths.familyMeta(), `owner:${familyId}`, (snap) => {
+    const d = snap as DocSnap;
+    return d.exists() ? ((d.data() as { ownerUid: string }).ownerUid) : familyId;
+  });
+}

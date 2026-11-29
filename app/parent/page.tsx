@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { AvatarPicker } from "@/components/AvatarPicker";
 import { CoverImage } from "@/components/CoverImage";
 import { Button, Field, formatDate, inputClass, Sheet, Stars } from "@/components/ui";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { useAllRecordsByStatus, useMembers } from "@/lib/hooks";
+import { useAllRecordsByStatus, useMembers, useOwnerUid } from "@/lib/hooks";
 import {
   addChild,
   applyRestore,
@@ -19,6 +19,12 @@ import {
   type RestorePlan,
   createInvite,
   leaveFamily,
+  changeEmail,
+  changePassword,
+  deleteAccount,
+  planAccountDeletion,
+  transferOwnership,
+  type DeletePlan,
   removeMember,
   resetChild,
   setStartingBooks,
@@ -100,6 +106,7 @@ function ParentMenu() {
       <PinSection />
       <ResetSection />
       <AccountSection />
+      <MyAccountSection />
     </main>
   );
 }
@@ -633,7 +640,7 @@ function PinSection() {
   const [pin, setPin] = useState("");
   const [error, setError] = useState<string | null>(null);
   return (
-    <Card title="비밀번호 바꾸기">
+    <Card title="부모 비밀번호(4자리) 바꾸기">
       <form
         className="flex gap-2"
         onSubmit={async (e) => {
@@ -661,9 +668,10 @@ function PinSection() {
 function AccountSection() {
   const { user, familyId, resetFamily, toast } = useApp();
   const members = useMembers();
+  const ownerUid = useOwnerUid(familyId);
   const [invite, setInvite] = useState<Invite | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const isOwner = user.uid === familyId;
+  const isOwner = ownerUid === user.uid;
 
   async function makeInvite() {
     setError(null);
@@ -688,30 +696,54 @@ function AccountSection() {
     }
   }
 
+  async function act(fn: () => Promise<void>, done: string) {
+    setError(null);
+    try {
+      await fn();
+      toast(done);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "처리하지 못했어요.");
+    }
+  }
+
   return (
     <Card title="가족 구성원">
       <ul className="mb-4 divide-y divide-sky-main/10">
         {(members ?? []).map((m) => (
-          <li key={m.uid} className="flex items-center justify-between gap-2 py-2.5">
-            <div className="min-w-0">
-              <p className="truncate font-semibold">
-                {m.email || "(이메일 없음)"}
-                {m.uid === user.uid && <span className="ml-1 text-xs text-sky-deep">(나)</span>}
-              </p>
-              <p className="text-xs text-sky-ink/55">{m.uid === familyId ? "책장을 만든 사람" : `${new Date(m.joinedAt).toLocaleDateString("ko-KR")} 참여`}</p>
+          <li key={m.uid} className="py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-semibold">
+                  {m.email || "(이메일 없음)"}
+                  {m.uid === user.uid && <span className="ml-1 text-xs text-sky-deep">(나)</span>}
+                </p>
+                <p className="text-xs text-sky-ink/55">
+                  {m.uid === ownerUid ? "👑 책장 주인" : `${new Date(m.joinedAt).toLocaleDateString("ko-KR")} 참여`}
+                </p>
+              </div>
+              {isOwner && m.uid !== ownerUid && (
+                <div className="flex shrink-0 gap-3 text-sm font-bold">
+                  <button
+                    className="text-sky-deep"
+                    onClick={() => {
+                      if (!confirm(`${m.email} 님에게 책장 주인을 넘길까요? 넘기면 구성원 내보내기·주인 넘기기는 그분만 할 수 있어요.`)) return;
+                      act(() => transferOwnership(m.uid), "주인을 넘겼어요.");
+                    }}
+                  >
+                    주인 넘기기
+                  </button>
+                  <button
+                    className="text-berry"
+                    onClick={() => {
+                      if (!confirm(`${m.email} 님을 가족 책장에서 내보낼까요?`)) return;
+                      act(() => removeMember(m.uid), "내보냈어요.");
+                    }}
+                  >
+                    내보내기
+                  </button>
+                </div>
+              )}
             </div>
-            {isOwner && m.uid !== familyId && (
-              <button
-                className="shrink-0 text-sm font-bold text-berry"
-                onClick={async () => {
-                  if (!confirm(`${m.email} 님을 가족 책장에서 내보낼까요?`)) return;
-                  await removeMember(m.uid);
-                  toast("내보냈어요.");
-                }}
-              >
-                내보내기
-              </button>
-            )}
           </li>
         ))}
       </ul>
@@ -738,19 +770,40 @@ function AccountSection() {
         초대받은 가족은 자기 이메일로 계정을 만든 뒤 코드를 넣으면 같은 책장을 봐요. 아이 폰은 부모 중 한 명의 계정으로 로그인해도 돼요.
       </p>
 
-      <div className="grid gap-2">
-        {!isOwner && (
-          <Button
-            variant="danger"
-            onClick={async () => {
-              if (!confirm("이 가족 책장에서 나갈까요? 기록은 그대로 남아요.")) return;
+      {!isOwner && ownerUid && (
+        <Button
+          variant="danger"
+          className="w-full"
+          onClick={async () => {
+            if (!confirm("이 가족 책장에서 나갈까요? 기록은 그대로 남아요.")) return;
+            try {
               await leaveFamily();
               resetFamily();
-            }}
-          >
-            이 책장에서 나가기
-          </Button>
-        )}
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "나가지 못했어요.");
+            }
+          }}
+        >
+          이 책장에서 나가기
+        </Button>
+      )}
+    </Card>
+  );
+}
+
+function MyAccountSection() {
+  const { user, toast } = useApp();
+  const [open, setOpen] = useState<"password" | "email" | "delete" | null>(null);
+  return (
+    <Card title="내 계정">
+      <p className="mb-4 text-sm">
+        <span className="text-sky-ink/60">로그인한 이메일</span>
+        <br />
+        <b className="break-all">{user.email}</b>
+      </p>
+      <div className="grid gap-2">
+        <Button variant="secondary" onClick={() => setOpen("password")}>🔑 로그인 비밀번호 바꾸기</Button>
+        <Button variant="secondary" onClick={() => setOpen("email")}>✉️ 이메일 바꾸기</Button>
         <Button
           variant="secondary"
           onClick={() => {
@@ -759,7 +812,170 @@ function AccountSection() {
         >
           이 폰에서 로그아웃
         </Button>
+        <button className="mt-2 text-sm font-semibold text-berry" onClick={() => setOpen("delete")}>
+          계정 탈퇴
+        </button>
       </div>
+      {open === "password" && <PasswordSheet onClose={() => setOpen(null)} onDone={() => { setOpen(null); toast("로그인 비밀번호를 바꿨어요."); }} />}
+      {open === "email" && <EmailSheet onClose={() => setOpen(null)} />}
+      {open === "delete" && <DeleteAccountSheet onClose={() => setOpen(null)} />}
     </Card>
+  );
+}
+
+function PasswordSheet({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet title="로그인 비밀번호 바꾸기" onClose={onClose}>
+      <form
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError(null);
+          if (next !== again) return setError("새 비밀번호 두 개가 서로 달라요.");
+          setBusy(true);
+          try {
+            await changePassword(current, next);
+            onDone();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "바꾸지 못했어요.");
+            setBusy(false);
+          }
+        }}
+      >
+        <Field label="지금 로그인 비밀번호">
+          <input className={inputClass} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+        </Field>
+        <Field label="새 비밀번호" hint="6자 이상. 다른 폰에서도 다음 로그인부터 새 비밀번호를 써요.">
+          <input className={inputClass} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} minLength={6} required />
+        </Field>
+        <Field label="새 비밀번호 한 번 더">
+          <input className={inputClass} type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} minLength={6} required />
+        </Field>
+        {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+        <Button type="submit" className="w-full" disabled={busy}>{busy ? "바꾸는 중…" : "바꾸기"}</Button>
+      </form>
+    </Sheet>
+  );
+}
+
+function EmailSheet({ onClose }: { onClose: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Sheet title="이메일 바꾸기" onClose={onClose}>
+      {sent ? (
+        <div className="space-y-3">
+          <p className="rounded-2xl bg-leaf/10 p-4 font-semibold text-leaf">✔ {sent} 으로 확인 메일을 보냈어요.</p>
+          <p className="text-sm text-sky-ink/70">
+            메일의 링크를 누르면 그때 이메일이 바뀌어요. 바뀐 뒤에는 이 폰과 다른 폰에서 <b>새 이메일</b>로 다시 로그인해주세요. 메일이 안 보이면 스팸함도 확인해주세요.
+          </p>
+          <Button className="w-full" onClick={onClose}>확인</Button>
+        </div>
+      ) : (
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setError(null);
+            setBusy(true);
+            try {
+              await changeEmail(current, email);
+              setSent(email.trim());
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "바꾸지 못했어요.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Field label="새 이메일">
+            <input className={inputClass} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </Field>
+          <Field label="지금 비밀번호" hint="본인 확인을 위해 필요해요.">
+            <input className={inputClass} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
+          </Field>
+          {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+          <Button type="submit" className="w-full" disabled={busy}>{busy ? "보내는 중…" : "확인 메일 보내기"}</Button>
+        </form>
+      )}
+    </Sheet>
+  );
+}
+
+function DeleteAccountSheet({ onClose }: { onClose: () => void }) {
+  const [plan, setPlan] = useState<DeletePlan | null>(null);
+  const [password, setPassword] = useState("");
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    planAccountDeletion().then(
+      (p) => alive && setPlan(p),
+      () => alive && setError("정보를 불러오지 못했어요. 인터넷 연결을 확인해주세요."),
+    );
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <Sheet title="계정 탈퇴" onClose={onClose}>
+      {!plan && !error && <p className="py-6 text-center text-sky-ink/60">확인하는 중…</p>}
+      {plan?.kind === "owner-with-family" && (
+        <div className="space-y-3">
+          <p className="rounded-2xl bg-sun-soft p-4 font-semibold">
+            책장 주인이라 바로 탈퇴할 수 없어요. 다른 가족 {plan.others}명이 이 책장을 쓰고 있어요.
+          </p>
+          <p className="text-sm text-sky-ink/70">‘가족 구성원’에서 다른 가족에게 <b>주인 넘기기</b>를 한 뒤 탈퇴해주세요. 그러면 책장과 기록은 남은 가족이 계속 써요.</p>
+          <Button className="w-full" onClick={onClose}>확인</Button>
+        </div>
+      )}
+      {plan && plan.kind !== "owner-with-family" && (
+        <form
+          className="space-y-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setError(null);
+            setBusy(true);
+            try {
+              await deleteAccount(password);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "탈퇴하지 못했어요.");
+              setBusy(false);
+            }
+          }}
+        >
+          <ul className="space-y-1 rounded-2xl bg-berry/5 p-4 text-sm">
+            <li>👤 내 계정이 지워지고, 이 이메일로는 다시 로그인할 수 없어요.</li>
+            {plan.kind === "member" ? (
+              <li>📚 가족 책장과 기록은 <b>그대로 남아요</b>. 나만 빠져요.</li>
+            ) : (
+              <li>📚 혼자 쓰는 책장이라 <b>모든 아이의 책 기록·포인트가 함께 지워져요</b>. 먼저 ‘기록 내보내기’로 백업해두세요.</li>
+            )}
+            <li>되돌릴 수 없어요.</li>
+          </ul>
+          <Field label="지금 비밀번호">
+            <input className={inputClass} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </Field>
+          <Field label="확인을 위해 ‘탈퇴’라고 적어주세요">
+            <input className={inputClass} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+          </Field>
+          <Button type="submit" variant="danger" className="w-full" disabled={busy || typed.trim() !== "탈퇴" || !password}>
+            {busy ? "탈퇴하는 중…" : "계정 탈퇴"}
+          </Button>
+        </form>
+      )}
+      {error && <p className="mt-3 text-sm font-semibold text-berry">{error}</p>}
+    </Sheet>
   );
 }

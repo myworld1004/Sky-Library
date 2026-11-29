@@ -12,6 +12,13 @@ import {
   writeBatch,
   type DocumentReference,
 } from "firebase/firestore";
+import {
+  deleteUser,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+} from "firebase/auth";
 import { getDb, getFirebaseAuth } from "./firebase";
 import { bookKey, newThresholds } from "./rewards";
 import {
@@ -68,6 +75,7 @@ export const paths = {
   readKey: (id: string) => doc(getDb(), "families", familyId(), "readKeys", id),
   members: () => collection(getDb(), "families", familyId(), "members"),
   readKeys: () => collection(getDb(), "families", familyId(), "readKeys"),
+  familyMeta: () => doc(getDb(), "families", familyId(), "meta", "family"),
 };
 
 const newId = () => crypto.randomUUID();
@@ -292,6 +300,16 @@ async function registerMember(fid: string, inviteCode: string | null) {
   await setDoc(doc(getDb(), "users", user.uid), { familyId: fid });
 }
 
+function familyMetaRef(fid: string) {
+  return doc(getDb(), "families", fid, "meta", "family");
+}
+
+/** 책장 주인 uid. 주인 정보가 없는 예전 책장은 처음 만든 사람(가족 ID)이 주인 */
+export async function ownerOf(fid: string): Promise<string> {
+  const meta = await getDoc(familyMetaRef(fid));
+  return meta.exists() ? (meta.data().ownerUid as string) : fid;
+}
+
 /**
  * 로그인한 사람의 가족 ID 찾기. 없으면 null (새로 만들거나 초대 코드로 참여해야 함).
  * 초대 기능 전에 만든 책장(가족 ID = 내 uid)도 그대로 이어서 쓴다.
@@ -304,25 +322,56 @@ export async function resolveFamily(): Promise<string | null> {
     const fid = mine.data().familyId as string;
     try {
       const member = await getDoc(doc(db, "families", fid, "members", user.uid));
-      if (member.exists() || fid === user.uid) return fid;
+      if (!member.exists()) return null;
+      await syncMyMember(fid, member.data() as Member);
+      return fid;
     } catch {
-      // 가족에서 빠졌으면 읽기가 거부된다
+      return null; // 가족에서 빠졌으면 읽기가 거부된다
     }
-    return null;
   }
-  const legacy = await getDoc(doc(db, "families", user.uid, "meta", "settings"));
-  if (legacy.exists()) {
+  // 초대 기능 전에 만든 책장: 내 uid 로 된 책장이 있으면 구성원으로 등록하고 이어서 쓴다
+  const settingsRef = doc(db, "families", user.uid, "meta", "settings");
+  const legacy = await getDoc(settingsRef).catch(() => null);
+  if (legacy?.exists()) {
     await registerMember(user.uid, null);
+    await syncMyMember(user.uid, { uid: user.uid, email: user.email ?? "", joinedAt: 0, inviteCode: null });
     return user.uid;
+  }
+  if (legacy === null) {
+    try {
+      await setDoc(doc(db, "families", user.uid, "members", user.uid), {
+        uid: user.uid, email: user.email ?? "", joinedAt: Date.now(), inviteCode: null,
+      } satisfies Member);
+      if ((await getDoc(settingsRef)).exists()) {
+        await setDoc(doc(db, "users", user.uid), { familyId: user.uid });
+        await syncMyMember(user.uid, { uid: user.uid, email: user.email ?? "", joinedAt: 0, inviteCode: null });
+        return user.uid;
+      }
+      await deleteDoc(doc(db, "families", user.uid, "members", user.uid));
+    } catch {
+      // 주인을 넘기고 나간 책장 등: 들어갈 수 없음
+    }
   }
   return null;
 }
 
-/** 새 가족 책장 만들기: 가족 ID = 내 uid */
+/** 내 구성원 정보(이메일)를 최신으로, 주인 정보가 없는 예전 책장은 주인 기록 */
+async function syncMyMember(fid: string, member: Member) {
+  const user = me();
+  if (user.email && member.email !== user.email) {
+    await updateDoc(doc(getDb(), "families", fid, "members", user.uid), { email: user.email });
+  }
+  if (fid === user.uid && !(await getDoc(familyMetaRef(fid))).exists()) {
+    await setDoc(familyMetaRef(fid), { ownerUid: user.uid }).catch(() => {});
+  }
+}
+
+/** 새 가족 책장 만들기: 가족 ID = 내 uid, 주인 = 나 */
 export async function createFamily(input: { pin: string; nickname: string; avatar: string }): Promise<string> {
   const uid = me().uid;
   setFamily(uid);
   await registerMember(uid, null);
+  await setDoc(familyMetaRef(uid), { ownerUid: uid });
   await setup(input);
   return uid;
 }
@@ -348,19 +397,108 @@ export async function createInvite(): Promise<Invite> {
   return invite;
 }
 
-/** 가족에서 내보내기 (책장을 만든 사람은 내보낼 수 없음) */
+/** 가족에서 내보내기 (주인만, 주인 자신은 내보낼 수 없음) */
 export async function removeMember(uid: string) {
-  if (uid === familyId()) throw new Error("책장을 만든 사람은 내보낼 수 없어요.");
+  const owner = await ownerOf(familyId());
+  if (me().uid !== owner) throw new Error("책장 주인만 내보낼 수 있어요.");
+  if (uid === owner) throw new Error("책장 주인은 내보낼 수 없어요.");
   await deleteDoc(doc(paths.members(), uid));
 }
 
-/** 내가 이 가족 책장에서 나가기 */
+/** 내가 이 가족 책장에서 나가기 (주인은 먼저 주인을 넘겨야 함) */
 export async function leaveFamily() {
   const user = me();
   const fid = familyId();
-  if (fid === user.uid) throw new Error("책장을 만든 사람은 나갈 수 없어요.");
+  if ((await ownerOf(fid)) === user.uid) throw new Error("책장 주인은 나갈 수 없어요. 먼저 다른 가족에게 주인을 넘겨주세요.");
   await deleteDoc(doc(getDb(), "families", fid, "members", user.uid));
   await deleteDoc(doc(getDb(), "users", user.uid));
+}
+
+/** 책장 주인 넘기기 (주인만) */
+export async function transferOwnership(toUid: string) {
+  const fid = familyId();
+  if ((await ownerOf(fid)) !== me().uid) throw new Error("책장 주인만 넘길 수 있어요.");
+  if (!(await getDoc(doc(paths.members(), toUid))).exists()) throw new Error("가족 구성원에게만 넘길 수 있어요.");
+  await setDoc(familyMetaRef(fid), { ownerUid: toUid });
+}
+
+// ───────── 내 계정 ─────────
+
+async function reauth(password: string) {
+  const user = me();
+  if (!user.email) throw new Error("이메일 계정이 아니에요.");
+  try {
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code === "auth/too-many-requests") throw new Error("잠시 뒤에 다시 해주세요.");
+    throw new Error("지금 비밀번호가 맞지 않아요.");
+  }
+}
+
+export async function changePassword(current: string, next: string) {
+  if (next.length < 6) throw new Error("새 비밀번호는 6자 이상으로 해주세요.");
+  if (next === current) throw new Error("지금과 다른 비밀번호로 정해주세요.");
+  await reauth(current);
+  await updatePassword(me(), next);
+}
+
+/** 새 이메일로 확인 메일을 보낸다. 메일의 링크를 누르면 그때 바뀐다 */
+export async function changeEmail(current: string, newEmail: string) {
+  const email = newEmail.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("이메일 주소를 확인해주세요.");
+  if (email === me().email) throw new Error("지금과 같은 이메일이에요.");
+  await reauth(current);
+  try {
+    await verifyBeforeUpdateEmail(me(), email);
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code === "auth/email-already-in-use") throw new Error("이미 다른 계정이 쓰는 이메일이에요.");
+    if (code === "auth/invalid-email") throw new Error("이메일 주소를 확인해주세요.");
+    throw new Error("확인 메일을 보내지 못했어요. 잠시 뒤에 다시 해주세요.");
+  }
+}
+
+export type DeletePlan = { kind: "member" } | { kind: "owner-alone" } | { kind: "owner-with-family"; others: number };
+
+/** 탈퇴하면 어떻게 되는지 */
+export async function planAccountDeletion(): Promise<DeletePlan> {
+  const fid = familyId();
+  const uid = me().uid;
+  if ((await ownerOf(fid)) !== uid) return { kind: "member" };
+  const members = await getDocs(paths.members());
+  const others = members.docs.filter((d) => d.id !== uid).length;
+  return others ? { kind: "owner-with-family", others } : { kind: "owner-alone" };
+}
+
+/**
+ * 계정 탈퇴. 구성원이면 책장에서 나가고, 혼자 쓰는 주인이면 책장 기록을 모두 지운 뒤 계정을 지운다.
+ * 다른 가족이 있는 주인은 먼저 주인을 넘겨야 한다.
+ */
+export async function deleteAccount(password: string) {
+  await reauth(password);
+  const plan = await planAccountDeletion();
+  const db = getDb();
+  const user = me();
+  const fid = familyId();
+  if (plan.kind === "owner-with-family") throw new Error("다른 가족이 있어요. 먼저 주인을 넘겨주세요.");
+  if (plan.kind === "member") {
+    await deleteDoc(doc(db, "families", fid, "members", user.uid));
+  } else {
+    const cols = ["records", "points", "milestones", "readKeys", "children"];
+    const snaps = await Promise.all(cols.map((c) => getDocs(collection(db, "families", fid, c))));
+    const refs = [...snaps.flatMap((s) => s.docs.map((d) => d.ref)), paths.settings()];
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = writeBatch(db);
+      refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+      await batch.commit();
+    }
+    await deleteDoc(familyMetaRef(fid));
+    await deleteDoc(doc(db, "families", fid, "members", user.uid));
+  }
+  await deleteDoc(doc(db, "users", user.uid));
+  setFamily(null);
+  await deleteUser(user);
 }
 
 // ───────── 아이 여러 명 ─────────
