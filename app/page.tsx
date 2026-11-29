@@ -76,6 +76,7 @@ export default function ShelfPage() {
           <p className="text-sm font-semibold">
             {goal.next}권까지 <b className="text-sun">{goal.remaining}권</b> 남았어요 · 달성하면 ⭐{settings.rewardPoints.toLocaleString()}P
           </p>
+          {(child.startingBooks ?? 0) > 0 && <p className="text-xs opacity-85">앱 쓰기 전에 읽은 {child.startingBooks}권 포함</p>}
           {pendingCount > 0 && <p className="text-xs opacity-85">부모님 확인을 기다리는 책 {pendingCount}권</p>}
         </div>
       </header>

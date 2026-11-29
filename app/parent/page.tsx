@@ -20,6 +20,7 @@ import {
   createInvite,
   leaveFamily,
   removeMember,
+  setStartingBooks,
   type Invite,
   rejectRecord,
   spendPoints,
@@ -28,6 +29,7 @@ import {
   verifyPin,
 } from "@/lib/repo";
 import type { Child, ReadingRecord } from "@/lib/types";
+import { nextGoal } from "@/lib/rewards";
 import { backupFileName, booksCsv, pointsCsv } from "@/lib/export";
 import { saveFile } from "@/lib/client/save";
 
@@ -442,23 +444,34 @@ function ChildEditor({ kid }: { kid: Child }) {
   const { toast } = useApp();
   const [nickname, setNickname] = useState(kid.nickname);
   const [avatar, setAvatar] = useState(kid.avatar);
+  const [starting, setStarting] = useState(String(kid.startingBooks ?? 0));
+  const [error, setError] = useState<string | null>(null);
   return (
     <form
       className="space-y-3 border-b border-sky-main/10 pb-5"
       onSubmit={async (e) => {
         e.preventDefault();
+        setError(null);
         if (!nickname.trim()) return;
-        await updateChild(kid.id, { nickname: nickname.trim(), avatar });
-        toast("프로필을 저장했어요.");
+        try {
+          await updateChild(kid.id, { nickname: nickname.trim(), avatar });
+          const n = Number(starting || 0);
+          if (n !== (kid.startingBooks ?? 0)) await setStartingBooks(kid.id, n);
+          toast("프로필을 저장했어요.");
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "저장하지 못했어요.");
+        }
       }}
     >
       <Field label="이름(별명)">
         <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} />
       </Field>
       <AvatarPicker value={avatar} onChange={setAvatar} />
+      <StartingBooksField value={starting} onChange={setStarting} />
       <p className="text-xs text-sky-ink/55">
-        {kid.countedBooks}권 읽음 · ⭐{kid.balance.toLocaleString()}P
+        지금 {kid.countedBooks}권 · ⭐{kid.balance.toLocaleString()}P
       </p>
+      {error && <p className="text-sm font-semibold text-berry">{error}</p>}
       <Button type="submit" variant="secondary" className="w-full">
         저장
       </Button>
@@ -466,10 +479,26 @@ function ChildEditor({ kid }: { kid: Child }) {
   );
 }
 
+function StartingBooksField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const { settings } = useApp();
+  const n = Number(value || 0);
+  const goal = nextGoal(n, settings.rewardStep);
+  const hint =
+    n > 0
+      ? `${n}권부터 시작해요. ${goal.next}권 보상까지 ${goal.remaining}권 남아요.${n >= settings.rewardStep ? " 이미 지난 보상 구간은 포인트 없이 지나가요." : ""}`
+      : "앱을 쓰기 전에 읽은 책이 있으면 적어주세요. 읽은 권수에 더해져요.";
+  return (
+    <Field label="앱 쓰기 전에 읽은 책 (권)" hint={hint}>
+      <input className={inputClass} inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, "").slice(0, 5))} placeholder="0" />
+    </Field>
+  );
+}
+
 function NewChild({ onDone }: { onDone: () => void }) {
   const { toast } = useApp();
   const [nickname, setNickname] = useState("");
   const [avatar, setAvatar] = useState("🐰");
+  const [starting, setStarting] = useState("");
   const [error, setError] = useState<string | null>(null);
   return (
     <form
@@ -478,7 +507,8 @@ function NewChild({ onDone }: { onDone: () => void }) {
         e.preventDefault();
         setError(null);
         try {
-          await addChild({ nickname, avatar });
+          const id = await addChild({ nickname, avatar });
+          if (Number(starting || 0) > 0) await setStartingBooks(id, Number(starting));
           toast(`${nickname.trim()}의 책장을 만들었어요.`);
           onDone();
         } catch (err) {
@@ -490,6 +520,7 @@ function NewChild({ onDone }: { onDone: () => void }) {
         <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} required />
       </Field>
       <AvatarPicker value={avatar} onChange={setAvatar} />
+      <StartingBooksField value={starting} onChange={setStarting} />
       {error && <p className="text-sm font-semibold text-berry">{error}</p>}
       <div className="grid grid-cols-2 gap-2">
         <Button type="button" variant="secondary" onClick={onDone}>

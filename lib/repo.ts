@@ -506,7 +506,7 @@ async function recomputeAll() {
     const approved = recs
       .filter((r) => r.childId === id && r.status === "approved")
       .sort((a, b) => (a.decidedAt ?? a.createdAt) - (b.decidedAt ?? b.createdAt));
-    let counted = 0;
+    let counted = (childDoc.data() as Child).startingBooks ?? 0;
     for (const r of approved) {
       const key = await readKeyId(r);
       const first = !seen.has(key);
@@ -518,11 +518,11 @@ async function recomputeAll() {
       if (r.counted !== first) writes.push((b) => b.update(paths.record(r.id), { counted: first }));
     }
     const balance = points.docs.map((d) => d.data() as PointEntry).filter((p) => p.childId === id).reduce((s, p) => s + p.amount, 0);
-    const achieved = milestones.docs
-      .map((d) => d.data() as Milestone)
-      .filter((m) => m.childId === id)
-      .map((m) => m.threshold)
-      .sort((a, b) => a - b);
+    const paid = milestones.docs.map((d) => d.data() as Milestone).filter((m) => m.childId === id).map((m) => m.threshold);
+    // 앱 쓰기 전에 지난 구간(포인트 없이 넘긴 구간)도 유지
+    const prior = (childDoc.data() as Child).achieved ?? [];
+    const start = (childDoc.data() as Child).startingBooks ?? 0;
+    const achieved = [...new Set([...paid, ...prior.filter((t) => t <= start)])].sort((a, b) => a - b);
     writes.push((b) => b.update(paths.child(id), { countedBooks: counted, balance, achieved }));
   }
   for (let i = 0; i < writes.length; i += 400) {
@@ -530,4 +530,29 @@ async function recomputeAll() {
     writes.slice(i, i + 400).forEach((w) => w(batch));
     await batch.commit();
   }
+}
+
+// ───────── 앱 쓰기 전에 읽은 책 ─────────
+
+/**
+ * 앱을 쓰기 전에 읽은 권수를 정한다. 권수에 바로 더해지고, 그 안에 든 보상 구간은
+ * 앱 전에 지난 것으로 보고 포인트 없이 넘긴다 (예: 60권 → 50권 구간은 건너뛰고 100권부터 보상).
+ */
+export async function setStartingBooks(childId: string, books: number) {
+  if (!Number.isInteger(books) || books < 0 || books > 10000) throw new Error("0부터 10000 사이 숫자로 적어주세요.");
+  const childRef = paths.child(childId);
+  const settingsRef = paths.settings();
+  await runTransaction(getDb(), async (tx) => {
+    const [snap, settingsSnap] = await Promise.all([tx.get(childRef), tx.get(settingsRef)]);
+    if (!snap.exists()) throw new Error("아이 프로필을 찾을 수 없어요.");
+    const child = snap.data() as Child;
+    const step = settingsSnap.data()?.rewardStep ?? DEFAULT_REWARD_STEP;
+    const before = child.startingBooks ?? 0;
+    const skipped = newThresholds(books, step, child.achieved);
+    tx.update(childRef, {
+      startingBooks: books,
+      countedBooks: Math.max(0, child.countedBooks + books - before),
+      achieved: [...child.achieved, ...skipped].sort((a, b) => a - b),
+    });
+  });
 }
