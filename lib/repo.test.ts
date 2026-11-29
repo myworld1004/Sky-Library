@@ -7,6 +7,10 @@ import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  applyRestore,
+  loadEverything,
+  parseBackup,
+  planRestore,
   addChild,
   addRecord,
   createFamily,
@@ -180,6 +184,67 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     await expect(spendPoints(first, 100, "과자")).rejects.toThrow(/잔액/);
     await spendPoints(second, 1000, "과자");
     expect(((await getDoc(paths.child(second))).data() as Child).balance).toBe(4000);
+  });
+
+  describe("복원", () => {
+    it("지운 책과 받은 포인트를 되살리고, 권수·잔액을 다시 맞춤. 두 번 해도 같음", async () => {
+      await updateRewardRule(2, 5000);
+      const keep = await addRecord(book({ title: "남는 책" }));
+      const gone = await addRecord(book({ title: "지울 책" }));
+      await approveRecord(keep);
+      await approveRecord(gone);
+      expect(await child()).toMatchObject({ countedBooks: 2, balance: 5000 });
+      const text = JSON.stringify(await loadEverything());
+
+      await deleteRecord(gone);
+      await spendPoints(childId, 1000, "과자"); // 백업 뒤에 생긴 기록은 그대로 남아야 함
+      expect(await child()).toMatchObject({ countedBooks: 1, balance: 4000 });
+
+      const plan = await planRestore(parseBackup(text));
+      expect(plan.records.map((r) => r.title)).toEqual(["지울 책"]);
+      expect(plan.children).toHaveLength(0);
+      await applyRestore(plan);
+      expect(await child()).toMatchObject({ countedBooks: 2, balance: 4000, achieved: [2] });
+      expect((await getDocs(paths.records())).size).toBe(2);
+
+      const again = await planRestore(parseBackup(text));
+      expect(again.records.length + again.points.length + again.children.length + again.milestones.length).toBe(0);
+      await applyRestore(again);
+      expect(await child()).toMatchObject({ countedBooks: 2, balance: 4000 });
+    });
+
+    it("새 계정(새 책장)으로 통째로 옮기기", async () => {
+      await updateRewardRule(1, 5000);
+      await approveRecord(await addRecord(book()));
+      const text = JSON.stringify(await loadEverything());
+
+      await newFamily();
+      const plan = await planRestore(parseBackup(text));
+      expect(plan.children).toHaveLength(1);
+      await applyRestore(plan);
+      const kids = (await getDocs(paths.children())).docs.map((d) => d.data() as Child);
+      expect(kids).toHaveLength(2); // 새 책장에서 만든 아이 + 되살린 아이
+      expect(kids.find((k) => k.balance === 5000)).toMatchObject({ countedBooks: 1, achieved: [1] });
+    });
+
+    it("다시 읽은 책은 복원 뒤에도 한 번만 셈", async () => {
+      const same = { title: "구름빵", authors: ["백희나"] };
+      await approveRecord(await addRecord(book(same)));
+      await approveRecord(await addRecord(book(same)));
+      const text = JSON.stringify(await loadEverything());
+      await newFamily();
+      await applyRestore(await planRestore(parseBackup(text)));
+      const kids = (await getDocs(paths.children())).docs.map((d) => d.data() as Child);
+      expect(kids.map((k) => k.countedBooks).sort()).toEqual([0, 1]);
+    });
+
+    it("이상한 파일은 거절", () => {
+      expect(() => parseBackup("not json")).toThrow(/읽을 수 없어요/);
+      expect(() => parseBackup(JSON.stringify({ app: "other" }))).toThrow(/아니에요/);
+      expect(() =>
+        parseBackup(JSON.stringify({ app: "sky-library", version: 1, children: [], records: [{ id: "x", childId: "nope", title: "t", authors: [], status: "approved" }], points: [], milestones: [] })),
+      ).toThrow(/손상/);
+    });
   });
 
   describe("가족 초대", () => {
