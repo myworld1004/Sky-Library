@@ -374,3 +374,28 @@ export async function addChild(input: { nickname: string; avatar: string }): Pro
   await setDoc(paths.child(id), child);
   return id;
 }
+
+// ───────── 내보내기 ─────────
+
+/** 가족 책장의 모든 기록 (내보내기·백업용). PIN 은 넣지 않는다 */
+export async function loadEverything(): Promise<import("./export").Backup> {
+  const [settings, children, records, points, milestones] = await Promise.all([
+    getDoc(paths.settings()),
+    getDocs(paths.children()),
+    getDocs(paths.records()),
+    getDocs(paths.points()),
+    getDocs(paths.milestones()),
+  ]);
+  const s = settings.data();
+  return {
+    app: "sky-library",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    familyId: familyId(),
+    settings: s ? { rewardStep: s.rewardStep, rewardPoints: s.rewardPoints } : null,
+    children: children.docs.map((d) => d.data() as Child),
+    records: records.docs.map((d) => d.data() as ReadingRecord),
+    points: points.docs.map((d) => d.data() as PointEntry),
+    milestones: milestones.docs.map((d) => d.data() as Milestone),
+  };
+}
