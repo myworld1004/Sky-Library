@@ -399,3 +399,135 @@ export async function loadEverything(): Promise<import("./export").Backup> {
     milestones: milestones.docs.map((d) => d.data() as Milestone),
   };
 }
+
+// ───────── 복원 ─────────
+
+export interface RestorePlan {
+  exportedAt: string;
+  children: Child[];
+  records: ReadingRecord[];
+  points: PointEntry[];
+  milestones: Milestone[];
+  /** 지금 책장에 이미 있어서 건너뛰는 수 */
+  skipped: number;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown) => typeof v === "string";
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+
+/** 백업 파일 내용 확인. 이상하면 무엇이 문제인지 알려주는 오류 */
+export function parseBackup(text: string): import("./export").Backup {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("백업 파일을 읽을 수 없어요. ‘SkyLibrary_전체백업’ 파일을 골라주세요.");
+  }
+  if (!isObj(data) || data.app !== "sky-library") throw new Error("Sky Library 백업 파일이 아니에요.");
+  if (data.version !== 1) throw new Error("이 앱에서 열 수 없는 백업 버전이에요.");
+  const { children, records, points, milestones } = data;
+  if (![children, records, points, milestones].every(Array.isArray)) throw new Error("백업 파일이 손상됐어요.");
+  const okChild = (c: unknown) => isObj(c) && str(c.id) && str(c.nickname) && num(c.createdAt);
+  const okRecord = (r: unknown) => isObj(r) && str(r.id) && str(r.childId) && str(r.title) && Array.isArray(r.authors) && str(r.status);
+  const okPoint = (p: unknown) => isObj(p) && str(p.id) && str(p.childId) && num(p.amount) && str(p.reason) && num(p.createdAt);
+  const okMilestone = (m: unknown) => isObj(m) && str(m.id) && str(m.childId) && num(m.threshold) && num(m.points);
+  if (
+    !(children as unknown[]).every(okChild) ||
+    !(records as unknown[]).every(okRecord) ||
+    !(points as unknown[]).every(okPoint) ||
+    !(milestones as unknown[]).every(okMilestone)
+  ) {
+    throw new Error("백업 파일이 손상됐어요.");
+  }
+  const ids = new Set((children as Child[]).map((c) => c.id));
+  const orphan = [...(records as ReadingRecord[]), ...(points as PointEntry[]), ...(milestones as Milestone[])].some((x) => !ids.has(x.childId));
+  if (orphan) throw new Error("백업 파일이 손상됐어요. (아이 정보가 빠져 있어요)");
+  return data as unknown as import("./export").Backup;
+}
+
+/** 백업에 있는데 지금 책장에 없는 것만 고른다 (지금 기록은 건드리지 않음) */
+export async function planRestore(backup: import("./export").Backup): Promise<RestorePlan> {
+  const [children, records, points, milestones] = await Promise.all([
+    getDocs(paths.children()),
+    getDocs(paths.records()),
+    getDocs(paths.points()),
+    getDocs(paths.milestones()),
+  ]);
+  const has = (snap: typeof children) => new Set(snap.docs.map((d) => d.id));
+  const [c, r, p, m] = [has(children), has(records), has(points), has(milestones)];
+  const plan: RestorePlan = {
+    exportedAt: backup.exportedAt,
+    children: backup.children.filter((x) => !c.has(x.id)),
+    records: backup.records.filter((x) => !r.has(x.id)),
+    points: backup.points.filter((x) => !p.has(x.id)),
+    milestones: backup.milestones.filter((x) => !m.has(x.id)),
+    skipped: 0,
+  };
+  const total = backup.children.length + backup.records.length + backup.points.length + backup.milestones.length;
+  plan.skipped = total - plan.children.length - plan.records.length - plan.points.length - plan.milestones.length;
+  return plan;
+}
+
+/**
+ * 빠진 기록을 되살리고, 아이별 권수·잔액·지급 구간을 전체 기록으로 다시 계산한다.
+ * 같은 백업으로 여러 번 해도 결과는 같다.
+ */
+export async function applyRestore(plan: RestorePlan): Promise<void> {
+  const db = getDb();
+  const writes: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  for (const x of plan.children) writes.push((b) => b.set(paths.child(x.id), { ...x, countedBooks: 0, balance: 0, achieved: [] }));
+  for (const x of plan.records) writes.push((b) => b.set(paths.record(x.id), x));
+  for (const x of plan.points) writes.push((b) => b.set(doc(paths.points(), x.id), x));
+  for (const x of plan.milestones) writes.push((b) => b.set(doc(paths.milestones(), x.id), x));
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = writeBatch(db);
+    writes.slice(i, i + 400).forEach((w) => w(batch));
+    await batch.commit();
+  }
+  await recomputeAll();
+}
+
+/** 기록 전체로 아이별 권수·잔액·지급 구간·다시 읽음 표시를 다시 맞춘다 */
+async function recomputeAll() {
+  const db = getDb();
+  const [children, records, points, milestones] = await Promise.all([
+    getDocs(paths.children()),
+    getDocs(paths.records()),
+    getDocs(paths.points()),
+    getDocs(paths.milestones()),
+  ]);
+  const recs = records.docs.map((d) => d.data() as ReadingRecord);
+  const writes: ((b: ReturnType<typeof writeBatch>) => void)[] = [];
+  for (const childDoc of children.docs) {
+    const id = childDoc.id;
+    // 같은 책이 여러 번 인정돼 있으면 가장 먼저 읽은 것만 권수에 넣는다
+    const seen = new Set<string>();
+    const approved = recs
+      .filter((r) => r.childId === id && r.status === "approved")
+      .sort((a, b) => (a.decidedAt ?? a.createdAt) - (b.decidedAt ?? b.createdAt));
+    let counted = 0;
+    for (const r of approved) {
+      const key = await readKeyId(r);
+      const first = !seen.has(key);
+      seen.add(key);
+      if (first) {
+        counted += 1;
+        writes.push((b) => b.set(paths.readKey(key), { recordId: r.id }));
+      }
+      if (r.counted !== first) writes.push((b) => b.update(paths.record(r.id), { counted: first }));
+    }
+    const balance = points.docs.map((d) => d.data() as PointEntry).filter((p) => p.childId === id).reduce((s, p) => s + p.amount, 0);
+    const achieved = milestones.docs
+      .map((d) => d.data() as Milestone)
+      .filter((m) => m.childId === id)
+      .map((m) => m.threshold)
+      .sort((a, b) => a - b);
+    writes.push((b) => b.update(paths.child(id), { countedBooks: counted, balance, achieved }));
+  }
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = writeBatch(db);
+    writes.slice(i, i + 400).forEach((w) => w(batch));
+    await batch.commit();
+  }
+}

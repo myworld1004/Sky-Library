@@ -213,7 +213,7 @@ function FamilyApp({
         <div
           key={toastState.key}
           role="status"
-          className="fixed inset-x-4 bottom-28 z-50 mx-auto max-w-md rounded-2xl bg-sky-ink px-4 py-3 text-center text-white shadow-lg"
+          className="fixed inset-x-4 bottom-28 z-[45] mx-auto max-w-md rounded-2xl bg-sky-ink px-4 py-3 text-center text-white shadow-lg"
         >
           {toastState.message}
         </div>

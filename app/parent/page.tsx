@@ -4,15 +4,19 @@ import { useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { AvatarPicker } from "@/components/AvatarPicker";
 import { CoverImage } from "@/components/CoverImage";
-import { Button, Field, formatDate, inputClass, Stars } from "@/components/ui";
+import { Button, Field, formatDate, inputClass, Sheet, Stars } from "@/components/ui";
 import { signOut } from "firebase/auth";
 import { getFirebaseAuth } from "@/lib/firebase";
 import { useAllRecordsByStatus, useMembers } from "@/lib/hooks";
 import {
   addChild,
+  applyRestore,
   approveRecord,
   changePin,
   loadEverything,
+  parseBackup,
+  planRestore,
+  type RestorePlan,
   createInvite,
   leaveFamily,
   removeMember,
@@ -293,6 +297,35 @@ function RuleSection() {
 function ExportSection() {
   const { toast } = useApp();
   const [busy, setBusy] = useState<string | null>(null);
+  const [plan, setPlan] = useState<RestorePlan | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  async function pickBackup(file: File) {
+    setRestoreError(null);
+    setBusy("restore");
+    try {
+      setPlan(await planRestore(parseBackup(await file.text())));
+    } catch (err) {
+      setRestoreError(err instanceof Error ? err.message : "백업 파일을 읽지 못했어요.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore(p: RestorePlan) {
+    setBusy("restore");
+    try {
+      await applyRestore(p);
+      toast("기록을 되살렸어요.");
+      setPlan(null);
+    } catch {
+      setRestoreError("되살리지 못했어요. 인터넷 연결을 확인하고 다시 해주세요.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const planCount = plan ? plan.children.length + plan.records.length + plan.points.length + plan.milestones.length : 0;
 
   async function run(kind: "books" | "points" | "backup") {
     setBusy(kind);
@@ -329,6 +362,57 @@ function ExportSection() {
       <p className="mt-3 text-xs text-sky-ink/55">
         누르면 공유 창이 열려요. 카톡 ‘나에게 보내기’나 구글 드라이브에 저장해 두세요. 한 달에 한 번 정도면 충분해요. 엑셀 파일은 아이별로 읽은 날 순서로 정리돼요. 전체 백업은 나중에 기록을 되살릴 때 쓰는 파일이에요.
       </p>
+
+      <hr className="my-4 border-sky-main/15" />
+      <label className={`block cursor-pointer rounded-2xl bg-white px-5 py-3 text-center font-bold text-sky-deep ring-1 ring-sky-main/30 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+        📂 {busy === "restore" && !plan ? "파일 확인 중…" : "백업 파일로 복원"}
+        <input
+          type="file"
+          accept=".json,application/json"
+          className="sr-only"
+          disabled={!!busy}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) pickBackup(f);
+          }}
+        />
+      </label>
+      <p className="mt-2 text-xs text-sky-ink/55">
+        💾 전체 백업 파일을 고르면, 지금 책장에 없는 기록만 되살려요. 지금 있는 기록은 지우거나 바꾸지 않아요.
+      </p>
+      {restoreError && <p className="mt-2 text-sm font-semibold text-berry">{restoreError}</p>}
+
+      {plan && (
+        <Sheet title="백업 파일로 복원" onClose={() => setPlan(null)}>
+          <p className="text-sm text-sky-ink/70">{new Date(plan.exportedAt).toLocaleString("ko-KR")}에 만든 백업이에요.</p>
+          {planCount === 0 ? (
+            <p className="mt-4 rounded-2xl bg-sky-soft p-4 font-semibold">되살릴 기록이 없어요. 백업의 기록이 모두 지금 책장에 있어요.</p>
+          ) : (
+            <>
+              <ul className="mt-4 space-y-1 rounded-2xl bg-sky-soft p-4 font-semibold">
+                {plan.children.length > 0 && <li>👧 아이 {plan.children.length}명 ({plan.children.map((c) => c.nickname).join(", ")})</li>}
+                {plan.records.length > 0 && <li>📚 책 기록 {plan.records.length}권</li>}
+                {plan.points.length > 0 && <li>⭐ 포인트 내역 {plan.points.length}건</li>}
+                {plan.milestones.length > 0 && <li>🏅 배지 {plan.milestones.length}개</li>}
+              </ul>
+              <p className="mt-3 text-xs text-sky-ink/60">
+                이미 있는 {plan.skipped}개는 건너뛰어요. 되살린 뒤 아이별 권수와 포인트 잔액을 전체 기록으로 다시 맞춰요.
+              </p>
+            </>
+          )}
+          <div className="mt-5 grid grid-cols-2 gap-2">
+            <Button variant="secondary" onClick={() => setPlan(null)}>
+              {planCount === 0 ? "닫기" : "취소"}
+            </Button>
+            {planCount > 0 && (
+              <Button disabled={busy === "restore"} onClick={() => restore(plan)}>
+                {busy === "restore" ? "되살리는 중…" : "되살리기"}
+              </Button>
+            )}
+          </div>
+        </Sheet>
+      )}
     </Card>
   );
 }
