@@ -3,10 +3,16 @@
  * (실제 Firestore 와 같은 트랜잭션·보안 규칙으로 시험)
  */
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "firebase/auth";
-import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
+import { deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  changeEmail,
+  changePassword,
+  deleteAccount,
+  ownerOf,
+  planAccountDeletion,
+  transferOwnership,
   resetChild,
   setStartingBooks,
   applyRestore,
@@ -26,7 +32,6 @@ import {
   deleteRecord,
   paths,
   rejectRecord,
-  setup,
   spendPoints,
   updateRewardRule,
   verifyPin,
@@ -358,7 +363,7 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
 
       await signInAs(momEmail);
       setFamily(fid);
-      await expect(removeMember(fid!)).rejects.toThrow(/만든 사람/);
+      await expect(removeMember(fid!)).rejects.toThrow(/주인/);
       await removeMember(dadUid);
 
       await signInAs(dadEmail);
@@ -372,13 +377,137 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
       expect(await resolveFamily()).toBeNull();
     });
 
-    it("초대 기능 전에 만든 책장(가족 ID = 내 uid)도 그대로 열림", async () => {
+    it("초대 기능 전에 만든 책장(구성원·주인 정보 없음)도 그대로 열리고 주인이 됨", async () => {
       const email = await newUser();
       const uid = getFirebaseAuth().currentUser!.uid;
-      setFamily(uid);
-      await setup({ pin: "1234", nickname: "옛날", avatar: "🐻" });
+      await adminSet(`families/${uid}/meta/settings`, { pinHash: { stringValue: "x" }, rewardStep: { integerValue: "50" }, rewardPoints: { integerValue: "5000" } });
       await signInAs(email);
       expect(await resolveFamily()).toBe(uid);
+      setFamily(uid);
+      expect(await ownerOf(uid)).toBe(uid);
+      expect((await getDoc(doc(getDb(), "families", uid, "meta", "family"))).data()).toEqual({ ownerUid: uid });
+    });
+
+    it("책장 없는 새 계정은 null, 빈 흔적도 남기지 않음", async () => {
+      await newUser();
+      const uid = getFirebaseAuth().currentUser!.uid;
+      expect(await resolveFamily()).toBeNull();
+      await expect(getDoc(doc(getDb(), "families", uid, "members", uid))).rejects.toMatchObject({ code: "permission-denied" });
+    });
+  });
+
+  describe("책장 주인", () => {
+    async function momAndDad() {
+      const momEmail = getFirebaseAuth().currentUser!.email!;
+      const momUid = getFirebaseAuth().currentUser!.uid;
+      const fid = (await resolveFamily())!;
+      const invite = await createInvite();
+      const dadEmail = await newUser();
+      const dadUid = getFirebaseAuth().currentUser!.uid;
+      await joinFamily(invite.code);
+      setFamily(fid);
+      return { momEmail, momUid, dadEmail, dadUid, fid };
+    }
+
+    it("주인이 아닌 가족은 내보내기·주인 바꾸기를 못 함 (보안 규칙)", async () => {
+      const { momUid, fid } = await momAndDad();
+      await expect(removeMember(momUid)).rejects.toThrow(/주인만/);
+      await expect(deleteDoc(doc(getDb(), "families", fid, "members", momUid))).rejects.toMatchObject({ code: "permission-denied" });
+      await expect(setDoc(doc(getDb(), "families", fid, "meta", "family"), { ownerUid: getFirebaseAuth().currentUser!.uid })).rejects.toMatchObject({ code: "permission-denied" });
+      await expect(transferOwnership(getFirebaseAuth().currentUser!.uid)).rejects.toThrow(/주인만/);
+    });
+
+    it("주인 넘기기 → 새 주인이 예전 주인을 내보낼 수 있고, 예전 주인은 다시 못 들어옴", async () => {
+      const { momEmail, dadEmail, dadUid, momUid, fid } = await momAndDad();
+      await signInAs(momEmail);
+      setFamily(fid);
+      await expect(leaveFamily()).rejects.toThrow(/주인/);
+      await transferOwnership(dadUid);
+      expect(await ownerOf(fid)).toBe(dadUid);
+
+      await signInAs(dadEmail);
+      setFamily(await resolveFamily());
+      await removeMember(momUid);
+
+      await signInAs(momEmail);
+      expect(await resolveFamily()).toBeNull();
+      await expect(getDoc(doc(getDb(), "families", fid, "meta", "settings"))).rejects.toMatchObject({ code: "permission-denied" });
+      await expect(
+        setDoc(doc(getDb(), "families", fid, "members", momUid), { uid: momUid, email: "", joinedAt: 0, inviteCode: null }),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+    });
+
+    it("구성원은 남의 정보·내 정보의 이메일 외 항목을 못 바꿈", async () => {
+      const { momUid, dadUid, fid } = await momAndDad();
+      await expect(updateDoc(doc(getDb(), "families", fid, "members", momUid), { email: "x@x.com" })).rejects.toMatchObject({ code: "permission-denied" });
+      await expect(updateDoc(doc(getDb(), "families", fid, "members", dadUid), { inviteCode: null })).rejects.toMatchObject({ code: "permission-denied" });
+      await updateDoc(doc(getDb(), "families", fid, "members", dadUid), { email: "dad-new@test.dev" });
+    });
+  });
+
+  describe("내 계정", () => {
+    it("비밀번호 변경: 지금 비밀번호가 틀리면 거절, 맞으면 새 비밀번호로 로그인", async () => {
+      const email = getFirebaseAuth().currentUser!.email!;
+      await expect(changePassword("wrong-pass", "newpass123")).rejects.toThrow(/맞지 않아요/);
+      await expect(changePassword("password123", "123")).rejects.toThrow(/6자/);
+      await changePassword("password123", "newpass123");
+      await signOut(getFirebaseAuth());
+      await signInWithEmailAndPassword(getFirebaseAuth(), email, "newpass123");
+    });
+
+    it("이메일 변경: 확인 메일 보내기", async () => {
+      await expect(changeEmail("wrong-pass", "new@test.dev")).rejects.toThrow(/맞지 않아요/);
+      await expect(changeEmail("password123", "not-an-email")).rejects.toThrow(/확인/);
+      await changeEmail("password123", `new-${crypto.randomUUID()}@test.dev`);
+    });
+
+    it("혼자 쓰는 주인 탈퇴: 책장 기록과 계정이 모두 지워짐", async () => {
+      const email = getFirebaseAuth().currentUser!.email!;
+      await approveRecord(await addRecord(book()));
+      expect(await planAccountDeletion()).toEqual({ kind: "owner-alone" });
+      await expect(deleteAccount("wrong-pass")).rejects.toThrow(/맞지 않아요/);
+      const fid = getFirebaseAuth().currentUser!.uid;
+      await deleteAccount("password123");
+      expect(getFirebaseAuth().currentUser).toBeNull();
+      await expect(signInWithEmailAndPassword(getFirebaseAuth(), email, "password123")).rejects.toBeTruthy();
+      const left = await adminGet(`families/${fid}/records`);
+      expect(left.documents ?? []).toHaveLength(0);
+    });
+
+    it("가족이 있는 주인은 먼저 넘겨야 하고, 구성원 탈퇴는 책장에서 빠짐", async () => {
+      const momEmail = getFirebaseAuth().currentUser!.email!;
+      const fid = (await resolveFamily())!;
+      const invite = await createInvite();
+      await newUser();
+      const dadUid = getFirebaseAuth().currentUser!.uid;
+      await joinFamily(invite.code);
+      setFamily(fid);
+      expect(await planAccountDeletion()).toEqual({ kind: "member" });
+      await deleteAccount("password123");
+      const members = await adminGet(`families/${fid}/members`);
+      expect((members.documents ?? []).map((d: { name: string }) => d.name.split("/").pop())).not.toContain(dadUid);
+
+      await signInAs(momEmail);
+      setFamily(fid);
+      const invite2 = await createInvite();
+      await newUser();
+      await joinFamily(invite2.code);
+      await signInAs(momEmail);
+      setFamily(fid);
+      expect(await planAccountDeletion()).toEqual({ kind: "owner-with-family", others: 1 });
+      await expect(deleteAccount("password123")).rejects.toThrow(/주인을 넘겨/);
+      expect((await child()).nickname).toBe("하늘");
     });
   });
 });
+
+/** 에뮬레이터 관리자 권한으로 직접 쓰기/읽기 (보안 규칙을 거치지 않음, 테스트 준비용) */
+const ADMIN = "http://127.0.0.1:8080/v1/projects/demo-sky-library/databases/(default)/documents";
+async function adminSet(path: string, fields: Record<string, unknown>) {
+  const res = await fetch(`${ADMIN}/${path}`, { method: "PATCH", headers: { Authorization: "Bearer owner", "Content-Type": "application/json" }, body: JSON.stringify({ fields }) });
+  if (!res.ok) throw new Error(await res.text());
+}
+async function adminGet(path: string) {
+  const res = await fetch(`${ADMIN}/${path}`, { headers: { Authorization: "Bearer owner" } });
+  return res.json();
+}

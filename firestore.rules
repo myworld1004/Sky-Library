@@ -4,27 +4,51 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null;
     }
-    // 가족 구성원: 책장을 만든 사람(가족 ID = uid) 또는 members 에 등록된 사람
+    function memberPath(fid, uid) {
+      return /databases/$(database)/documents/families/$(fid)/members/$(uid);
+    }
+    function metaPath(fid) {
+      return /databases/$(database)/documents/families/$(fid)/meta/family;
+    }
+    // 가족 구성원 = members 에 등록된 사람
     function isMember(fid) {
-      return signedIn() && (request.auth.uid == fid
-        || exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid)));
+      return signedIn() && exists(memberPath(fid, request.auth.uid));
+    }
+    // 책장 주인: 주인 정보가 없는 예전 책장은 처음 만든 사람(가족 ID)
+    function ownerOf(fid) {
+      return exists(metaPath(fid)) ? get(metaPath(fid)).data.ownerUid : fid;
+    }
+    function isOwner(fid) {
+      return signedIn() && ownerOf(fid) == request.auth.uid;
     }
     function validInvite(code, fid) {
       let invite = get(/databases/$(database)/documents/invites/$(code)).data;
       return invite.familyId == fid && invite.expiresAt > request.time.toMillis();
     }
 
-    // 가족 기록: 구성원만 읽고 쓴다
-    match /families/{fid}/{document=**} {
-      allow read, write: if isMember(fid);
+    // 가족 기록 (책·아이·포인트·설정…): 구성원만. 구성원 목록과 주인 정보는 아래 규칙으로만 바꾼다
+    match /families/{fid}/{col}/{id} {
+      allow read: if isMember(fid);
+      allow write: if isMember(fid) && col != 'members' && !(col == 'meta' && id == 'family');
     }
 
-    // 초대 코드로 들어오는 사람은 자기 자신만 구성원으로 등록할 수 있다
+    // 주인 정보: 처음 만든 사람이 한 번 만들고, 이후엔 주인만 다른 구성원에게 넘길 수 있다
+    match /families/{fid}/meta/family {
+      allow create: if signedIn() && fid == request.auth.uid && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isOwner(fid) && exists(memberPath(fid, request.resource.data.ownerUid));
+      allow delete: if isOwner(fid);
+    }
+
     match /families/{fid}/members/{uid} {
-      allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.inviteCode is string
-        && validInvite(request.resource.data.inviteCode, fid);
-      allow delete: if signedIn() && request.auth.uid == uid;
+      // 자기 자신만 등록: 내 책장의 주인이거나, 맞는 초대 코드가 있을 때
+      allow create: if signedIn() && request.auth.uid == uid && (
+        (fid == uid && ownerOf(fid) == uid)
+        || (request.resource.data.inviteCode is string && validInvite(request.resource.data.inviteCode, fid)));
+      // 자기 이메일만 고칠 수 있다
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['email']);
+      // 스스로 나가거나, 주인이 내보낸다 (주인은 남이 내보낼 수 없다)
+      allow delete: if signedIn() && (request.auth.uid == uid || (isOwner(fid) && uid != ownerOf(fid)));
     }
 
     // 내가 속한 가족 ID
