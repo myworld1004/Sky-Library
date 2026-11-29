@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* Sky Library — 하늘색 바탕에 따뜻한 노랑(포인트)을 더한 아이용 팔레트 */
+@theme {
+  --color-sky-ink: #12324a;
+  --color-sky-soft: #eaf5fd;
+  --color-sky-main: #2f8fdc;
+  --color-sky-deep: #1d6fb3;
+  --color-sun: #ffc83d;
+  --color-sun-soft: #fff4d1;
+  --color-leaf: #2e9e6a;
+  --color-berry: #d9485f;
+  --font-sans: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  background: var(--color-sky-soft);
+  color: var(--color-sky-ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* 하단 탭 + 아이폰 홈 바 영역 */
+.pb-nav {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@keyframes pop {
+  0% { transform: scale(0.6); opacity: 0; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+@keyframes fall {
+  from { transform: translateY(-10vh) rotate(0deg); }
+  to { transform: translateY(110vh) rotate(360deg); }
+}
+.animate-pop { animation: pop 0.5s ease-out both; }
+.animate-fall { animation: fall linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop, .animate-fall { animation: none; }
+}

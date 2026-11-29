@@ -1,0 +1,132 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { useApp } from "@/components/AppProvider";
+import { BookDetail } from "@/components/BookDetail";
+import { CoverImage } from "@/components/CoverImage";
+import { StatusBadge } from "@/components/StatusBadge";
+import { inputClass, ProgressBar } from "@/components/ui";
+import { useRecords } from "@/lib/hooks";
+import { nextGoal } from "@/lib/rewards";
+import type { ReadingRecord } from "@/lib/types";
+
+type Filter = "all" | "pending" | "approved";
+type Sort = "recent" | "title" | "rating";
+
+const sorters: Record<Sort, (a: ReadingRecord, b: ReadingRecord) => number> = {
+  recent: (a, b) => b.readDate.localeCompare(a.readDate) || b.createdAt - a.createdAt,
+  title: (a, b) => a.title.localeCompare(b.title, "ko"),
+  rating: (a, b) => b.rating - a.rating || b.createdAt - a.createdAt,
+};
+
+export default function ShelfPage() {
+  const { child, settings } = useApp();
+  const records = useRecords(child.id);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [sort, setSort] = useState<Sort>("recent");
+  const [query, setQuery] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const counted = child.countedBooks;
+  const pendingCount = records?.filter((r) => r.status === "pending").length ?? 0;
+  const goal = nextGoal(counted, settings.rewardStep);
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (records ?? [])
+      .filter((r) => filter === "all" || r.status === filter)
+      .filter((r) => !q || r.title.toLowerCase().includes(q) || r.authors.some((a) => a.toLowerCase().includes(q)))
+      .sort(sorters[sort]);
+  }, [records, filter, sort, query]);
+
+  const open = records?.find((r) => r.id === openId) ?? null;
+
+  return (
+    <main className="space-y-5 p-4">
+      <header className="rounded-3xl bg-gradient-to-br from-sky-main to-sky-deep p-5 text-white shadow-md">
+        <div className="flex items-center gap-3">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-white/20 text-4xl" aria-hidden>
+            {child.avatar}
+          </span>
+          <div>
+            <p className="text-sm opacity-85">{child.nickname}의 책장</p>
+            <p className="text-3xl font-extrabold">
+              {counted}
+              <span className="ml-1 text-lg font-bold">권 읽었어요</span>
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 space-y-1.5">
+          <ProgressBar value={goal.progress} label={`${goal.next}권까지 진행`} />
+          <p className="text-sm font-semibold">
+            {goal.next}권까지 <b className="text-sun">{goal.remaining}권</b> 남았어요 · 달성하면 ⭐{settings.rewardPoints.toLocaleString()}P
+          </p>
+          {pendingCount > 0 && <p className="text-xs opacity-85">부모님 확인을 기다리는 책 {pendingCount}권</p>}
+        </div>
+      </header>
+
+      {records && records.length === 0 ? (
+        <section className="rounded-3xl bg-white p-8 text-center">
+          <p className="text-5xl" aria-hidden>📖</p>
+          <p className="mt-3 text-lg font-bold">아직 책장이 비어 있어요</p>
+          <p className="mt-1 text-sky-ink/65">다 읽은 책의 표지를 찍어 첫 책을 꽂아볼까요?</p>
+          <Link href="/add" className="mt-5 inline-block rounded-2xl bg-sky-main px-6 py-3 font-bold text-white">
+            📷 첫 책 추가하기
+          </Link>
+        </section>
+      ) : (
+        <>
+          <div className="space-y-3">
+            <input className={inputClass} type="search" placeholder="🔍 제목이나 지은이로 찾기" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex gap-1.5" role="tablist">
+                {([
+                  ["all", "전체"],
+                  ["pending", "확인 중"],
+                  ["approved", "인정 완료"],
+                ] as const).map(([key, label]) => (
+                  <button
+                    key={key}
+                    role="tab"
+                    aria-selected={filter === key}
+                    onClick={() => setFilter(key)}
+                    className={`rounded-full px-3 py-1.5 text-sm font-bold ${filter === key ? "bg-sky-main text-white" : "bg-white text-sky-ink/70"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <select aria-label="정렬" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="rounded-full bg-white px-3 py-1.5 text-sm font-semibold">
+                <option value="recent">최근 읽은 순</option>
+                <option value="title">제목순</option>
+                <option value="rating">별점순</option>
+              </select>
+            </div>
+          </div>
+
+          <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
+            {shown.map((r) => (
+              <li key={r.id}>
+                <button onClick={() => setOpenId(r.id)} className="block w-full text-left">
+                  <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-white shadow-md">
+                    <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
+                    {r.status !== "approved" || !r.counted ? (
+                      <span className="absolute left-1 top-1">
+                        <StatusBadge record={r} compact />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1.5 truncate text-sm font-bold">{r.title}</p>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {records && shown.length === 0 && <p className="py-8 text-center text-sky-ink/60">조건에 맞는 책이 없어요.</p>}
+        </>
+      )}
+
+      {open && <BookDetail record={open} onClose={() => setOpenId(null)} />}
+    </main>
+  );
+}

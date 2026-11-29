@@ -1,0 +1,323 @@
+"use client";
+
+import { useState } from "react";
+import { useApp } from "@/components/AppProvider";
+import { AvatarPicker } from "@/components/AvatarPicker";
+import { CoverImage } from "@/components/CoverImage";
+import { Button, Field, formatDate, inputClass, Stars } from "@/components/ui";
+import { signOut } from "firebase/auth";
+import { getFirebaseAuth } from "@/lib/firebase";
+import { useRecordsByStatus } from "@/lib/hooks";
+import {
+  approveRecord,
+  changePin,
+  rejectRecord,
+  spendPoints,
+  updateChild,
+  updateRewardRule,
+  verifyPin,
+} from "@/lib/repo";
+import type { ReadingRecord } from "@/lib/types";
+
+export default function ParentPage() {
+  const { parentUnlocked } = useApp();
+  return parentUnlocked ? <ParentMenu /> : <PinGate />;
+}
+
+function PinGate() {
+  const { unlockParent } = useApp();
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState(false);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (await verifyPin(pin)) unlockParent();
+    else {
+      setError(true);
+      setPin("");
+    }
+  }
+
+  return (
+    <main className="mx-auto max-w-sm space-y-5 p-6 pt-16 text-center">
+      <p className="text-5xl" aria-hidden>🔒</p>
+      <h1 className="text-2xl font-extrabold">부모 메뉴</h1>
+      <p className="text-sky-ink/70">부모 비밀번호 4자리를 입력해주세요.</p>
+      <form onSubmit={submit} className="space-y-3">
+        <input
+          className={`${inputClass} text-center text-2xl tracking-[0.5em]`}
+          type="password"
+          inputMode="numeric"
+          maxLength={4}
+          value={pin}
+          onChange={(e) => {
+            setError(false);
+            setPin(e.target.value.replace(/\D/g, ""));
+          }}
+          aria-label="부모 비밀번호"
+          autoComplete="current-password"
+          autoFocus
+        />
+        {error && <p className="font-semibold text-berry">비밀번호가 달라요.</p>}
+        <Button type="submit" className="w-full" disabled={pin.length !== 4}>
+          열기
+        </Button>
+      </form>
+    </main>
+  );
+}
+
+function ParentMenu() {
+  const { child, lockParent } = useApp();
+  return (
+    <main className="space-y-6 p-4">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-extrabold">부모 메뉴</h1>
+        <Button variant="secondary" onClick={lockParent} className="px-4 py-2 text-sm">
+          🔒 잠그기
+        </Button>
+      </div>
+      <ApprovalSection childId={child.id} />
+      <SpendSection childId={child.id} />
+      <RuleSection />
+      <ProfileSection />
+      <PinSection />
+      <AccountSection />
+    </main>
+  );
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-3xl bg-white p-5 shadow-sm">
+      <h2 className="mb-4 text-lg font-extrabold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function ApprovalSection({ childId }: { childId: string }) {
+  const { toast, settings } = useApp();
+  const pending = useRecordsByStatus(childId, "pending")?.sort((a, b) => a.createdAt - b.createdAt);
+  const rejected = useRecordsByStatus(childId, "rejected")?.sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0));
+
+  async function approve(r: ReadingRecord) {
+    let milestones;
+    try {
+      milestones = await approveRecord(r.id);
+    } catch {
+      return toast("인정하지 못했어요. 인터넷 연결을 확인해주세요.");
+    }
+    if (milestones.length) {
+      const total = milestones.reduce((s, m) => s + m.points, 0);
+      toast(`🎉 ${milestones.at(-1)!.threshold}권 달성! ${total.toLocaleString()}P를 지급했어요.`);
+    } else {
+      toast(`‘${r.title}’ 인정 완료`);
+    }
+  }
+
+  return (
+    <Card title={`읽음 인정 대기 ${pending?.length ? `(${pending.length})` : ""}`}>
+      {!pending?.length ? (
+        <p className="text-sky-ink/65">확인할 책이 없어요.</p>
+      ) : (
+        <ul className="space-y-4">
+          {pending.map((r) => (
+            <li key={r.id} className="flex gap-3">
+              <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg shadow">
+                <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-bold leading-snug">{r.title}</p>
+                <p className="text-xs text-sky-ink/60">
+                  {r.authors.join(", ")} · {formatDate(r.readDate)}
+                </p>
+                <Stars value={r.rating} size="text-base" />
+                {r.review && <p className="text-sm">“{r.review}”</p>}
+                <div className="flex gap-2 pt-1">
+                  <Button className="px-4 py-2 text-sm" onClick={() => approve(r)}>
+                    인정
+                  </Button>
+                  <Button variant="danger" className="px-4 py-2 text-sm" onClick={() => rejectRecord(r.id)}>
+                    인정 안 함
+                  </Button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-4 text-xs text-sky-ink/55">
+        인정한 책만 권수에 들어가요. {settings.rewardStep}권마다 {settings.rewardPoints.toLocaleString()}P가 자동으로 지급돼요. 다시 읽은 책은 기록만 남고, 학습만화·잡지는 여기서 판단해주세요.
+      </p>
+      {rejected && rejected.length > 0 && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-semibold text-sky-ink/70">인정하지 않은 책 {rejected.length}권</summary>
+          <ul className="mt-2 divide-y divide-sky-main/10">
+            {rejected.map((r) => (
+              <li key={r.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                <span className="truncate">{r.title}</span>
+                <button className="shrink-0 font-bold text-sky-deep" onClick={() => approve(r)}>
+                  다시 인정
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Card>
+  );
+}
+
+function SpendSection({ childId }: { childId: string }) {
+  const { toast, child } = useApp();
+  const [amount, setAmount] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await spendPoints(childId, Number(amount), reason);
+      toast(`${Number(amount).toLocaleString()}P를 사용했어요.`);
+      setAmount("");
+      setReason("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "처리하지 못했어요.");
+    }
+  }
+
+  return (
+    <Card title="포인트 사용 (가족 보상 교환)">
+      <p className="mb-3 font-semibold">잔액 ⭐ {child.balance.toLocaleString()}P</p>
+      <form onSubmit={submit} className="space-y-3">
+        <Field label="무엇으로 바꿨나요?">
+          <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 새 책 한 권, 놀이공원" maxLength={40} />
+        </Field>
+        <Field label="사용할 포인트">
+          <input className={inputClass} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} placeholder="3000" />
+        </Field>
+        {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+        <Button type="submit" variant="sun" className="w-full" disabled={!amount || !reason.trim()}>
+          사용하기
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+function RuleSection() {
+  const { settings, toast } = useApp();
+  const [step, setStep] = useState(String(settings.rewardStep));
+  const [points, setPoints] = useState(String(settings.rewardPoints));
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      await updateRewardRule(Number(step), Number(points));
+      toast("보상 규칙을 저장했어요.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "저장하지 못했어요.");
+    }
+  }
+
+  return (
+    <Card title="보상 규칙">
+      <form onSubmit={submit} className="space-y-3">
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="몇 권마다">
+            <input className={inputClass} inputMode="numeric" value={step} onChange={(e) => setStep(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+          <Field label="지급 포인트">
+            <input className={inputClass} inputMode="numeric" value={points} onChange={(e) => setPoints(e.target.value.replace(/\D/g, ""))} />
+          </Field>
+        </div>
+        <p className="text-xs text-sky-ink/55">이미 지급한 구간은 다시 지급되지 않아요. 바꾼 규칙은 다음 인정부터 적용돼요.</p>
+        {error && <p className="text-sm font-semibold text-berry">{error}</p>}
+        <Button type="submit" variant="secondary" className="w-full">
+          저장
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+function ProfileSection() {
+  const { child, toast } = useApp();
+  const [nickname, setNickname] = useState(child.nickname);
+  const [avatar, setAvatar] = useState(child.avatar);
+  return (
+    <Card title="아이 프로필">
+      <form
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!nickname.trim()) return;
+          await updateChild(child.id, { nickname: nickname.trim(), avatar });
+          toast("프로필을 저장했어요.");
+        }}
+      >
+        <Field label="이름(별명)">
+          <input className={inputClass} value={nickname} onChange={(e) => setNickname(e.target.value)} maxLength={12} />
+        </Field>
+        <AvatarPicker value={avatar} onChange={setAvatar} />
+        <Button type="submit" variant="secondary" className="w-full">
+          저장
+        </Button>
+      </form>
+    </Card>
+  );
+}
+
+function PinSection() {
+  const { toast } = useApp();
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <Card title="비밀번호 바꾸기">
+      <form
+        className="flex gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError(null);
+          try {
+            await changePin(pin);
+            setPin("");
+            toast("비밀번호를 바꿨어요.");
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "바꾸지 못했어요.");
+          }
+        }}
+      >
+        <input className={inputClass} type="password" inputMode="numeric" maxLength={4} value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} placeholder="새 비밀번호 4자리" aria-label="새 비밀번호" autoComplete="new-password" />
+        <Button type="submit" variant="secondary" className="shrink-0" disabled={pin.length !== 4}>
+          바꾸기
+        </Button>
+      </form>
+      {error && <p className="mt-2 text-sm font-semibold text-berry">{error}</p>}
+    </Card>
+  );
+}
+
+function AccountSection() {
+  const { user } = useApp();
+  return (
+    <Card title="가족 계정">
+      <p className="mb-3 text-sm text-sky-ink/70">
+        {user.email} 으로 로그인되어 있어요. 아이 폰과 엄마 폰에서 같은 계정으로 로그인하면 같은 책장이 보여요.
+      </p>
+      <Button
+        variant="danger"
+        className="w-full"
+        onClick={() => {
+          if (confirm("이 폰에서 로그아웃할까요? 기록은 지워지지 않아요.")) signOut(getFirebaseAuth());
+        }}
+      >
+        이 폰에서 로그아웃
+      </Button>
+    </Card>
+  );
+}
