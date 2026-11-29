@@ -12,6 +12,7 @@ import {
   addChild,
   approveRecord,
   changePin,
+  loadEverything,
   createInvite,
   leaveFamily,
   removeMember,
@@ -23,6 +24,8 @@ import {
   verifyPin,
 } from "@/lib/repo";
 import type { Child, ReadingRecord } from "@/lib/types";
+import { backupFileName, booksCsv, pointsCsv } from "@/lib/export";
+import { saveFile } from "@/lib/client/save";
 
 export default function ParentPage() {
   const { parentUnlocked } = useApp();
@@ -85,6 +88,7 @@ function ParentMenu() {
       <ApprovalSection />
       <SpendSection />
       <RuleSection />
+      <ExportSection />
       <ProfileSection />
       <PinSection />
       <AccountSection />
@@ -282,6 +286,49 @@ function RuleSection() {
           저장
         </Button>
       </form>
+    </Card>
+  );
+}
+
+function ExportSection() {
+  const { toast } = useApp();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function run(kind: "books" | "points" | "backup") {
+    setBusy(kind);
+    try {
+      const all = await loadEverything();
+      const name = backupFileName(kind);
+      const result =
+        kind === "books"
+          ? await saveFile(name, booksCsv(all.records, all.children), "text/csv")
+          : kind === "points"
+            ? await saveFile(name, pointsCsv(all.points, all.children), "text/csv")
+            : await saveFile(name, JSON.stringify(all), "application/json");
+      if (result !== "cancelled") toast(result === "shared" ? "파일을 보냈어요." : `${name} 를 저장했어요.`);
+    } catch {
+      toast("내보내지 못했어요. 인터넷 연결을 확인해주세요.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Card title="기록 내보내기 (백업)">
+      <div className="grid gap-2">
+        <Button variant="secondary" disabled={!!busy} onClick={() => run("books")}>
+          📗 {busy === "books" ? "만드는 중…" : "독서 기록 (엑셀)"}
+        </Button>
+        <Button variant="secondary" disabled={!!busy} onClick={() => run("points")}>
+          ⭐ {busy === "points" ? "만드는 중…" : "포인트 내역 (엑셀)"}
+        </Button>
+        <Button variant="secondary" disabled={!!busy} onClick={() => run("backup")}>
+          💾 {busy === "backup" ? "만드는 중…" : "전체 백업 (표지 사진 포함)"}
+        </Button>
+      </div>
+      <p className="mt-3 text-xs text-sky-ink/55">
+        누르면 공유 창이 열려요. 카톡 ‘나에게 보내기’나 구글 드라이브에 저장해 두세요. 한 달에 한 번 정도면 충분해요. 엑셀 파일은 아이별로 읽은 날 순서로 정리돼요. 전체 백업은 나중에 기록을 되살릴 때 쓰는 파일이에요.
+      </p>
     </Card>
   );
 }
