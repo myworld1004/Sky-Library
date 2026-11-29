@@ -7,6 +7,7 @@ import { doc, getDoc, getDocs, setDoc } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  setStartingBooks,
   applyRestore,
   loadEverything,
   parseBackup,
@@ -184,6 +185,36 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     await expect(spendPoints(first, 100, "과자")).rejects.toThrow(/잔액/);
     await spendPoints(second, 1000, "과자");
     expect(((await getDoc(paths.child(second))).data() as Child).balance).toBe(4000);
+  });
+
+  describe("앱 쓰기 전에 읽은 책", () => {
+    it("38권으로 시작 → 12권 더 인정하면 50권 보상", async () => {
+      await setStartingBooks(childId, 38);
+      expect(await child()).toMatchObject({ countedBooks: 38, balance: 0, achieved: [] });
+      const m = await readAndApprove(12);
+      expect(m.map((x) => x.threshold)).toEqual([50]);
+      expect(await child()).toMatchObject({ countedBooks: 50, balance: 5000 });
+    }, 60000);
+
+    it("60권으로 시작하면 50권 구간은 포인트 없이 지나가고 100권부터 보상", async () => {
+      await setStartingBooks(childId, 60);
+      expect(await child()).toMatchObject({ countedBooks: 60, balance: 0, achieved: [50] });
+      await updateRewardRule(50, 5000);
+      expect(await readAndApprove(1)).toEqual([]);
+    });
+
+    it("나중에 고치면 차이만큼만 바뀜, 복원 계산에도 포함", async () => {
+      await approveRecord(await addRecord(book()));
+      await setStartingBooks(childId, 38);
+      await setStartingBooks(childId, 30);
+      expect((await child()).countedBooks).toBe(31);
+      const text = JSON.stringify(await loadEverything());
+      await newFamily();
+      await applyRestore(await planRestore(parseBackup(text)));
+      const kids = (await getDocs(paths.children())).docs.map((d) => d.data() as Child);
+      expect(kids.map((k) => k.countedBooks).sort((a, b) => a - b)).toEqual([0, 31]);
+      await expect(setStartingBooks(kids[0].id, -1)).rejects.toThrow();
+    });
   });
 
   describe("복원", () => {

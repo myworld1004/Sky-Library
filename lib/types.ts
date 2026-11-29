@@ -43,7 +43,8 @@ export interface Child {
   /** 아래 값은 승인·사용 때 트랜잭션으로만 바뀐다 */
   countedBooks: number; // 인정된 권수 (다시 읽은 책 제외)
   balance: number; // 포인트 잔액
-  achieved: number[]; // 이미 지급한 구간 (50, 100 …)
+  achieved: number[]; // 이미 지급한(또는 앱 쓰기 전에 지난) 구간 (50, 100 …)
+  startingBooks?: number; // 앱을 쓰기 전에 읽은 책 (권수에 포함)
 }
 
 export interface Settings {
