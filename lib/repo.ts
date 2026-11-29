@@ -4,9 +4,11 @@ import {
   doc,
   getDoc,
   getDocs,
+  query,
   runTransaction,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type DocumentReference,
 } from "firebase/firestore";
@@ -65,6 +67,7 @@ export const paths = {
   milestones: () => collection(getDb(), "families", familyId(), "milestones"),
   readKey: (id: string) => doc(getDb(), "families", familyId(), "readKeys", id),
   members: () => collection(getDb(), "families", familyId(), "members"),
+  readKeys: () => collection(getDb(), "families", familyId(), "readKeys"),
 };
 
 const newId = () => crypto.randomUUID();
@@ -555,4 +558,36 @@ export async function setStartingBooks(childId: string, books: number) {
       achieved: [...child.achieved, ...skipped].sort((a, b) => a - b),
     });
   });
+}
+
+// ───────── 아이별 초기화 ─────────
+
+/**
+ * 한 아이의 기록을 처음 상태로: 책 기록·포인트 내역·배지·다시 읽음 표시를 지우고
+ * 권수·잔액·시작 권수를 0으로. 아이 프로필과 다른 아이 기록은 그대로.
+ */
+export async function resetChild(childId: string): Promise<{ records: number; points: number; milestones: number }> {
+  const db = getDb();
+  const childRef = paths.child(childId);
+  if (!(await getDoc(childRef)).exists()) throw new Error("아이 프로필을 찾을 수 없어요.");
+  const mine = (col: ReturnType<typeof collection>) => getDocs(query(col, where("childId", "==", childId)));
+  const [records, points, milestones, readKeys] = await Promise.all([
+    mine(paths.records()),
+    mine(paths.points()),
+    mine(paths.milestones()),
+    getDocs(paths.readKeys()),
+  ]);
+  const refs = [
+    ...records.docs,
+    ...points.docs,
+    ...milestones.docs,
+    ...readKeys.docs.filter((d) => d.id.startsWith(`${childId}_`)),
+  ].map((d) => d.ref);
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+  await updateDoc(childRef, { countedBooks: 0, balance: 0, achieved: [], startingBooks: 0 });
+  return { records: records.size, points: points.size, milestones: milestones.size };
 }
