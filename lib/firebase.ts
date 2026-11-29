@@ -11,13 +11,13 @@ import {
 
 /**
  * Firebase 설정값은 공개돼도 되는 값이에요 (데이터 보호는 firestore.rules 가 맡아요).
- * .env.local 의 NEXT_PUBLIC_FIREBASE_* 로 넣어요.
+ * 우리 가족 프로젝트(sky-library-199b7) 값이 기본으로 들어 있고, 다른 프로젝트를 쓰려면 NEXT_PUBLIC_FIREBASE_* 로 바꿔요.
  */
 const config = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "AIzaSyCdef4u0hxz11iNTJ-sdhbMzEYyO5WMmPU",
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "sky-library-199b7.firebaseapp.com",
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "sky-library-199b7",
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "1:982077946845:web:9ec449d5d20b76a71ad434",
 };
 
 const useEmulator = process.env.NEXT_PUBLIC_FIREBASE_EMULATOR === "1";

@@ -22,7 +22,7 @@
 2. **빌드 → Authentication → 시작하기 → 이메일/비밀번호** 사용 설정
 3. **빌드 → Firestore Database → 데이터베이스 만들기** → 위치 `asia-northeast3 (서울)` → 프로덕션 모드
 4. Firestore **규칙** 탭에 이 저장소의 `firestore.rules` 내용을 붙여넣고 게시
-5. **프로젝트 설정 → 내 앱 → 웹(</>)** 앱 추가 → 나오는 `apiKey`, `authDomain`, `projectId`, `appId` 를 `.env.local` 에 적기
+5. **프로젝트 설정 → 내 앱 → 웹(</>)** 앱 추가 → 값을 `lib/firebase.ts` 기본값(또는 `.env.local`)에 적기 — 현재 `sky-library-199b7` 연결됨
 6. 배포 후 **Authentication → 설정 → 승인된 도메인**에 배포 주소 추가
 
 무료 요금제(Spark)로 충분해요. 표지 사진은 약 30~50KB로 줄여 기록과 함께 저장해요.
