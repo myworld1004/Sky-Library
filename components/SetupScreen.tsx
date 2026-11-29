@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { setup } from "@/lib/repo";
+import { createFamily } from "@/lib/repo";
 import { AVATARS, AvatarPicker } from "./AvatarPicker";
 import { Button, Field, inputClass } from "./ui";
 
 /** 처음 한 번: 부모 비밀번호와 아이 프로필 만들기 */
-export function SetupScreen() {
+export function SetupScreen({ onCreated, onBack }: { onCreated: (familyId: string) => void; onBack?: () => void }) {
   const [nickname, setNickname] = useState("");
   const [avatar, setAvatar] = useState(AVATARS[0]);
   const [pin, setPin] = useState("");
@@ -20,7 +20,7 @@ export function SetupScreen() {
     if (pin !== pin2) return setError("비밀번호 두 개가 서로 달라요.");
     setSaving(true);
     try {
-      await setup({ pin, nickname, avatar });
+      onCreated(await createFamily({ pin, nickname, avatar }));
     } catch (err) {
       setError(err instanceof Error ? err.message : "저장하지 못했어요.");
       setSaving(false);
@@ -53,6 +53,11 @@ export function SetupScreen() {
         <Button type="submit" disabled={saving} className="w-full">
           {saving ? "만드는 중…" : "책장 만들기"}
         </Button>
+        {onBack && (
+          <button type="button" onClick={onBack} className="w-full text-sm font-semibold text-sky-ink/60">
+            뒤로
+          </button>
+        )}
       </form>
     </main>
   );

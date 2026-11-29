@@ -19,7 +19,8 @@ const messages: Record<string, string> = {
 
 /** 가족 계정 하나로 아이 폰·엄마 폰 모두 로그인한다 */
 export function LoginScreen() {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [invited] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).has("invite"));
+  const [mode, setMode] = useState<"login" | "signup">(invited ? "signup" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -57,7 +58,11 @@ export function LoginScreen() {
         <div className="text-6xl" aria-hidden>☁️📚</div>
         <h1 className="mt-3 text-3xl font-extrabold text-sky-deep">Sky Library</h1>
         <p className="mt-2 text-sky-ink/70">
-          {mode === "login" ? "가족 계정으로 로그인해요. 아이 폰과 엄마 폰에서 같은 책장이 보여요." : "부모님 이메일로 가족 계정을 만들어요."}
+          {invited
+            ? "가족 책장에 초대받았어요! 내 이메일로 계정을 만들거나 로그인하면 바로 참여해요."
+            : mode === "login"
+              ? "내 계정으로 로그인해요. 가족이 같은 책장을 함께 봐요."
+              : "내 이메일로 계정을 만들어요."}
         </p>
       </header>
 
@@ -65,7 +70,7 @@ export function LoginScreen() {
         <Field label="이메일">
           <input className={inputClass} type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
-        <Field label="비밀번호" hint={mode === "signup" ? "6자 이상. 아이 폰에서도 이 비밀번호로 한 번 로그인해요." : undefined}>
+        <Field label="비밀번호" hint={mode === "signup" ? "6자 이상으로 정해요." : undefined}>
           <input
             className={inputClass}
             type="password"
@@ -79,7 +84,7 @@ export function LoginScreen() {
         {error && <p className="text-sm font-semibold text-berry">{error}</p>}
         {info && <p className="text-sm font-semibold text-leaf">{info}</p>}
         <Button type="submit" disabled={busy} className="w-full">
-          {busy ? "잠시만요…" : mode === "login" ? "로그인" : "가족 계정 만들기"}
+          {busy ? "잠시만요…" : mode === "login" ? "로그인" : "계정 만들기"}
         </Button>
         <div className="flex justify-between text-sm font-semibold text-sky-deep">
           <button type="button" onClick={() => { setMode(mode === "login" ? "signup" : "login"); setError(null); }}>

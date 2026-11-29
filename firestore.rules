@@ -1,9 +1,43 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 가족 계정으로 로그인한 사람만 자기 가족의 기록을 읽고 쓸 수 있다
-    match /families/{familyId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == familyId;
+    function signedIn() {
+      return request.auth != null;
+    }
+    // 가족 구성원: 책장을 만든 사람(가족 ID = uid) 또는 members 에 등록된 사람
+    function isMember(fid) {
+      return signedIn() && (request.auth.uid == fid
+        || exists(/databases/$(database)/documents/families/$(fid)/members/$(request.auth.uid)));
+    }
+    function validInvite(code, fid) {
+      let invite = get(/databases/$(database)/documents/invites/$(code)).data;
+      return invite.familyId == fid && invite.expiresAt > request.time.toMillis();
+    }
+
+    // 가족 기록: 구성원만 읽고 쓴다
+    match /families/{fid}/{document=**} {
+      allow read, write: if isMember(fid);
+    }
+
+    // 초대 코드로 들어오는 사람은 자기 자신만 구성원으로 등록할 수 있다
+    match /families/{fid}/members/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.inviteCode is string
+        && validInvite(request.resource.data.inviteCode, fid);
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // 내가 속한 가족 ID
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // 초대 코드: 코드를 아는 사람만 하나씩 읽을 수 있고, 목록은 볼 수 없다
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if isMember(request.resource.data.familyId)
+        && request.resource.data.expiresAt <= request.time.toMillis() + 8 * 24 * 60 * 60 * 1000;
+      allow delete: if isMember(resource.data.familyId);
     }
   }
 }

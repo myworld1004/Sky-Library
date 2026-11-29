@@ -3,15 +3,20 @@
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { firebaseConfigured, getFirebaseAuth } from "@/lib/firebase";
-import { useChildren, useSettings } from "@/lib/hooks";
+import { FAMILY_LOST, useChildren, useSettings } from "@/lib/hooks";
+import { resolveFamily, setFamily } from "@/lib/repo";
 import type { Child, Settings } from "@/lib/types";
 import { BottomNav } from "./BottomNav";
 import { Celebration } from "./Celebration";
+import { FamilyStart } from "./FamilyStart";
 import { LoginScreen } from "./LoginScreen";
 import { SetupScreen } from "./SetupScreen";
 
 interface AppState {
   user: User;
+  familyId: string;
+  /** 가족에서 나가거나 내보내졌을 때 처음 화면으로 */
+  resetFamily: () => void;
   child: Child;
   settings: Settings;
   parentUnlocked: boolean;
@@ -56,17 +61,78 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }
   if (user === undefined) return <Splash />;
   if (user === null) return <LoginScreen />;
-  // 계정이 바뀌면 구독을 새로 시작하도록 key 로 다시 그린다
+  // 계정이 바뀌면 처음부터 다시 그린다
   return (
-    <FamilyApp key={user.uid} user={user}>
+    <FamilyGate key={user.uid} user={user}>
+      {children}
+    </FamilyGate>
+  );
+}
+
+/** 로그인한 사람이 어느 가족 책장을 쓰는지 찾는다 */
+function FamilyGate({ user, children }: { user: User; children: React.ReactNode }) {
+  const [fid, setFid] = useState<string | null | undefined>(undefined);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    resolveFamily().then(
+      (id) => {
+        if (!alive) return;
+        setFamily(id);
+        setFid(id);
+      },
+      () => alive && setError(true),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [attempt]);
+
+  const choose = useCallback((id: string | null) => {
+    setFamily(id);
+    setFid(id);
+  }, []);
+  const reset = useCallback(() => choose(null), [choose]);
+
+  if (error) {
+    return (
+      <main className="mx-auto max-w-md space-y-4 p-6 pt-24 text-center">
+        <p className="text-5xl" aria-hidden>📶</p>
+        <p className="font-bold">책장을 불러오지 못했어요. 인터넷 연결을 확인해주세요.</p>
+        <button className="rounded-2xl bg-sky-main px-5 py-3 font-bold text-white" onClick={() => { setError(false); setAttempt((n) => n + 1); }}>
+          다시 시도
+        </button>
+      </main>
+    );
+  }
+  if (fid === undefined) return <Splash />;
+  if (fid === null) return <FamilyStart onReady={choose} />;
+  return (
+    <FamilyApp key={fid} user={user} familyId={fid} resetFamily={reset}>
       {children}
     </FamilyApp>
   );
 }
 
-function FamilyApp({ user, children }: { user: User; children: React.ReactNode }) {
+function FamilyApp({
+  user,
+  familyId,
+  resetFamily,
+  children,
+}: {
+  user: User;
+  familyId: string;
+  resetFamily: () => void;
+  children: React.ReactNode;
+}) {
   const settings = useSettings();
   const kids = useChildren();
+
+  useEffect(() => {
+    window.addEventListener(FAMILY_LOST, resetFamily);
+    return () => window.removeEventListener(FAMILY_LOST, resetFamily);
+  }, [resetFamily]);
 
   // 부모 메뉴 잠금 해제 시각. 일정 시간이 지나면 자동으로 다시 잠근다
   const [unlockedAt, setUnlockedAt] = useState<number | null>(null);
@@ -89,12 +155,16 @@ function FamilyApp({ user, children }: { user: User; children: React.ReactNode }
 
   const child = kids?.[0];
   const value = useMemo(
-    () => (settings && child ? { user, child, settings, parentUnlocked, unlockParent, lockParent, toast } : null),
-    [user, settings, child, parentUnlocked, unlockParent, lockParent, toast],
+    () =>
+      settings && child
+        ? { user, familyId, resetFamily, child, settings, parentUnlocked, unlockParent, lockParent, toast }
+        : null,
+    [user, familyId, resetFamily, settings, child, parentUnlocked, unlockParent, lockParent, toast],
   );
 
   if (settings === undefined || kids === undefined) return <Splash />;
-  if (!value) return <SetupScreen />;
+  // 책장을 만드는 도중 끊겼다면 설정을 마저 한다 (저장되면 실시간으로 화면이 바뀜)
+  if (!value) return <SetupScreen onCreated={() => {}} />;
 
   return (
     <AppContext.Provider value={value}>
