@@ -42,7 +42,7 @@ export function BookDetail({ record, onClose }: { record: ReadingRecord; onClose
     <Sheet title={record.title} onClose={onClose}>
       <div className="flex gap-4">
         <div className="aspect-[2/3] w-32 shrink-0 overflow-hidden rounded-xl shadow-md">
-          <CoverImage blob={record.coverBlob} url={record.coverUrl} title={record.title} />
+          <CoverImage photo={record.coverPhoto} url={record.coverUrl} title={record.title} />
         </div>
         <dl className="min-w-0 space-y-1 text-sm">
           <StatusBadge record={record} />

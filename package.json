@@ -7,14 +7,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:firebase": "NEXT_PUBLIC_FIREBASE_EMULATOR=1 firebase emulators:exec --only auth,firestore --project demo-sky-library 'vitest run'"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
-    "dexie": "^4.4.7",
-    "dexie-react-hooks": "^4.4.0",
+    "firebase": "^13.4.0",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -28,7 +28,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
-    "fake-indexeddb": "^6.2.8",
+    "firebase-tools": "^15.37.0",
     "tailwindcss": "4.3.3",
     "typescript": "^5",
     "vitest": "^5.1.2"

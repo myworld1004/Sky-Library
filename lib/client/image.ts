@@ -1,4 +1,14 @@
-/** 휴대폰 사진을 책장·AI 전송에 알맞게 줄인다 (EXIF 회전 반영) */
+/** 휴대폰 사진을 책장용으로 작게 줄인다 (EXIF 회전 반영). 결과는 JPEG data URL */
+export async function photoToDataUrl(file: Blob, maxSide = 480, quality = 0.72): Promise<string> {
+  const blob = await resizeImage(file, maxSide, quality);
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error("사진을 저장하지 못했어요."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function resizeImage(file: Blob, maxSide = 1024, quality = 0.85): Promise<Blob> {
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));

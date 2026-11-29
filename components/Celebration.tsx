@@ -1,18 +1,14 @@
 "use client";
 
-import { useLiveQuery } from "dexie-react-hooks";
-import { getDB } from "@/lib/db";
+import { useMilestones } from "@/lib/hooks";
 import { markCelebrated } from "@/lib/repo";
 import { Button } from "./ui";
 
 const CONFETTI = ["🎉", "⭐", "📚", "🎈", "✨", "🌟"];
 
-/** 아직 보여주지 않은 달성 구간이 있으면 축하 화면 */
+/** 아직 보여주지 않은 달성 구간이 있으면 축하 화면 (아이 폰·엄마 폰 어디서든 한 번 닫으면 끝) */
 export function Celebration({ childId }: { childId: string }) {
-  const pending = useLiveQuery(
-    () => getDB().milestones.where("childId").equals(childId).filter((m) => !m.celebrated).sortBy("threshold"),
-    [childId],
-  );
+  const pending = useMilestones(childId)?.filter((m) => !m.celebrated);
   if (!pending?.length) return null;
 
   const top = pending[pending.length - 1];

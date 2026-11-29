@@ -22,7 +22,7 @@ export interface ReadingRecord {
   publishedDate: string;
   summary: string; // 아이 눈높이 줄거리
   description: string; // 원문 소개
-  coverBlob: Blob | null; // 아이가 찍은 표지 사진
+  coverPhoto: string | null; // 아이가 찍은 표지 사진 (작게 줄인 JPEG data URL)
   coverUrl: string | null; // 공식 표지 (사진이 없거나 교체했을 때)
   readDate: string; // YYYY-MM-DD
   rating: number; // 1~5
@@ -39,10 +39,13 @@ export interface Child {
   nickname: string;
   avatar: string; // 이모지
   createdAt: number;
+  /** 아래 값은 승인·사용 때 트랜잭션으로만 바뀐다 */
+  countedBooks: number; // 인정된 권수 (다시 읽은 책 제외)
+  balance: number; // 포인트 잔액
+  achieved: number[]; // 이미 지급한 구간 (50, 100 …)
 }
 
 export interface Settings {
-  id: "main";
   pinHash: string;
   rewardStep: number; // 몇 권마다 (기본 50)
   rewardPoints: number; // 지급 포인트 (기본 5000)

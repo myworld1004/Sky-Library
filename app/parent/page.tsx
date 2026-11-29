@@ -1,12 +1,13 @@
 "use client";
 
-import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { useApp } from "@/components/AppProvider";
 import { AvatarPicker } from "@/components/AvatarPicker";
 import { CoverImage } from "@/components/CoverImage";
 import { Button, Field, formatDate, inputClass, Stars } from "@/components/ui";
-import { getDB } from "@/lib/db";
+import { signOut } from "firebase/auth";
+import { getFirebaseAuth } from "@/lib/firebase";
+import { useRecordsByStatus } from "@/lib/hooks";
 import {
   approveRecord,
   changePin,
@@ -16,7 +17,6 @@ import {
   updateRewardRule,
   verifyPin,
 } from "@/lib/repo";
-import { balanceOf } from "@/lib/rewards";
 import type { ReadingRecord } from "@/lib/types";
 
 export default function ParentPage() {
@@ -82,6 +82,7 @@ function ParentMenu() {
       <RuleSection />
       <ProfileSection />
       <PinSection />
+      <AccountSection />
     </main>
   );
 }
@@ -97,23 +98,19 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 
 function ApprovalSection({ childId }: { childId: string }) {
   const { toast, settings } = useApp();
-  const pending = useLiveQuery(
-    () => getDB().records.where("[childId+status]").equals([childId, "pending"]).sortBy("createdAt"),
-    [childId],
-  );
-  const rejected = useLiveQuery(
-    () => getDB().records.where("[childId+status]").equals([childId, "rejected"]).reverse().sortBy("decidedAt"),
-    [childId],
-  );
+  const pending = useRecordsByStatus(childId, "pending")?.sort((a, b) => a.createdAt - b.createdAt);
+  const rejected = useRecordsByStatus(childId, "rejected")?.sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0));
 
   async function approve(r: ReadingRecord) {
-    const milestones = await approveRecord(r.id);
-    const updated = await getDB().records.get(r.id);
+    let milestones;
+    try {
+      milestones = await approveRecord(r.id);
+    } catch {
+      return toast("인정하지 못했어요. 인터넷 연결을 확인해주세요.");
+    }
     if (milestones.length) {
       const total = milestones.reduce((s, m) => s + m.points, 0);
       toast(`🎉 ${milestones.at(-1)!.threshold}권 달성! ${total.toLocaleString()}P를 지급했어요.`);
-    } else if (updated && !updated.counted) {
-      toast("다시 읽은 책이라 권수에는 넣지 않았어요.");
     } else {
       toast(`‘${r.title}’ 인정 완료`);
     }
@@ -128,7 +125,7 @@ function ApprovalSection({ childId }: { childId: string }) {
           {pending.map((r) => (
             <li key={r.id} className="flex gap-3">
               <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg shadow">
-                <CoverImage blob={r.coverBlob} url={r.coverUrl} title={r.title} />
+                <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
               </div>
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="font-bold leading-snug">{r.title}</p>
@@ -173,8 +170,7 @@ function ApprovalSection({ childId }: { childId: string }) {
 }
 
 function SpendSection({ childId }: { childId: string }) {
-  const { toast } = useApp();
-  const entries = useLiveQuery(() => getDB().points.where("childId").equals(childId).toArray(), [childId]);
+  const { toast, child } = useApp();
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -194,7 +190,7 @@ function SpendSection({ childId }: { childId: string }) {
 
   return (
     <Card title="포인트 사용 (가족 보상 교환)">
-      <p className="mb-3 font-semibold">잔액 ⭐ {balanceOf(entries ?? []).toLocaleString()}P</p>
+      <p className="mb-3 font-semibold">잔액 ⭐ {child.balance.toLocaleString()}P</p>
       <form onSubmit={submit} className="space-y-3">
         <Field label="무엇으로 바꿨나요?">
           <input className={inputClass} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예: 새 책 한 권, 놀이공원" maxLength={40} />
@@ -302,6 +298,26 @@ function PinSection() {
         </Button>
       </form>
       {error && <p className="mt-2 text-sm font-semibold text-berry">{error}</p>}
+    </Card>
+  );
+}
+
+function AccountSection() {
+  const { user } = useApp();
+  return (
+    <Card title="가족 계정">
+      <p className="mb-3 text-sm text-sky-ink/70">
+        {user.email} 으로 로그인되어 있어요. 아이 폰과 엄마 폰에서 같은 계정으로 로그인하면 같은 책장이 보여요.
+      </p>
+      <Button
+        variant="danger"
+        className="w-full"
+        onClick={() => {
+          if (confirm("이 폰에서 로그아웃할까요? 기록은 지워지지 않아요.")) signOut(getFirebaseAuth());
+        }}
+      >
+        이 폰에서 로그아웃
+      </Button>
     </Card>
   );
 }

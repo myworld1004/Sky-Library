@@ -7,5 +7,5 @@ export default defineConfig({
       "server-only": `${import.meta.dirname}/test/server-only-stub.ts`,
     },
   },
-  test: { include: ["lib/**/*.test.ts"], environment: "node" },
+  test: { include: ["lib/**/*.test.ts"], environment: "node", fileParallelism: false, testTimeout: 20000 },
 });

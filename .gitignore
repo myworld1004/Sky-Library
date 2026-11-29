@@ -42,3 +42,6 @@ next-env.d.ts
 
 # 예시 환경 변수 파일은 커밋
 !.env.example
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*

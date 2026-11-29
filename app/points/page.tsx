@@ -1,27 +1,18 @@
 "use client";
 
-import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "@/components/AppProvider";
 import { ProgressBar } from "@/components/ui";
-import { getDB } from "@/lib/db";
-import { balanceOf, nextGoal } from "@/lib/rewards";
+import { useMilestones, usePoints } from "@/lib/hooks";
+import { nextGoal } from "@/lib/rewards";
 
 const dateText = (ms: number) => new Date(ms).toLocaleDateString("ko-KR", { year: "numeric", month: "long", day: "numeric" });
 
 export default function PointsPage() {
   const { child, settings } = useApp();
-  const data = useLiveQuery(async () => {
-    const db = getDB();
-    const [entries, milestones, counted] = await Promise.all([
-      db.points.where("childId").equals(child.id).toArray(),
-      db.milestones.where("childId").equals(child.id).sortBy("threshold"),
-      db.records.where("[childId+status]").equals([child.id, "approved"]).filter((r) => r.counted).count(),
-    ]);
-    entries.sort((a, b) => b.createdAt - a.createdAt);
-    return { entries, milestones, counted };
-  }, [child.id]);
-
-  if (!data) return null;
+  const entries = usePoints(child.id);
+  const milestones = useMilestones(child.id);
+  if (!entries || !milestones) return null;
+  const data = { entries, milestones, counted: child.countedBooks };
   const goal = nextGoal(data.counted, settings.rewardStep);
 
   return (
@@ -30,7 +21,7 @@ export default function PointsPage() {
 
       <section className="rounded-3xl bg-sun-soft p-5 text-center shadow-sm">
         <p className="text-sm font-bold text-sky-ink/70">지금 가진 포인트</p>
-        <p className="mt-1 text-5xl font-extrabold">⭐ {balanceOf(data.entries).toLocaleString()}</p>
+        <p className="mt-1 text-5xl font-extrabold">⭐ {child.balance.toLocaleString()}</p>
         <div className="mt-5 space-y-1.5 text-left">
           <ProgressBar value={goal.progress} label={`${goal.next}권까지 진행`} />
           <p className="text-sm font-semibold">

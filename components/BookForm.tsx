@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { resizeImage } from "@/lib/client/image";
+import { photoToDataUrl } from "@/lib/client/image";
 import type { EditableFields } from "@/lib/repo";
 import { CoverImage } from "./CoverImage";
 import { PhotoButton } from "./PhotoButton";
@@ -19,14 +19,14 @@ export function emptyBookForm(): BookFormValues {
     readDate: today(),
     rating: 0,
     review: "",
-    coverBlob: null,
+    coverPhoto: null,
     coverUrl: null,
   };
 }
 
 export function pickEditable(r: BookFormValues): BookFormValues {
-  const { title, authors, publisher, publishedDate, summary, readDate, rating, review, coverBlob, coverUrl } = r;
-  return { title, authors, publisher, publishedDate, summary, readDate, rating, review, coverBlob, coverUrl };
+  const { title, authors, publisher, publishedDate, summary, readDate, rating, review, coverPhoto, coverUrl } = r;
+  return { title, authors, publisher, publishedDate, summary, readDate, rating, review, coverPhoto, coverUrl };
 }
 
 /** 책 정보 확인·수정 폼 (자동 입력된 값도 모두 고칠 수 있음) */
@@ -47,7 +47,7 @@ export function BookForm({
 
   async function retake(file: File) {
     try {
-      set("coverBlob", await resizeImage(file));
+      set("coverPhoto", await photoToDataUrl(file));
     } catch {
       setError("사진을 불러오지 못했어요.");
     }
@@ -78,14 +78,14 @@ export function BookForm({
     <form onSubmit={submit} className="space-y-4">
       <div className="flex gap-4">
         <div className="aspect-[2/3] w-28 shrink-0 overflow-hidden rounded-xl bg-sky-soft shadow">
-          <CoverImage blob={v.coverBlob} url={v.coverUrl} title={v.title || "표지"} />
+          <CoverImage photo={v.coverPhoto} url={v.coverUrl} title={v.title || "표지"} />
         </div>
         <div className="flex flex-col justify-end gap-2 text-sm">
           <PhotoButton onPhoto={retake} className="rounded-xl bg-sky-soft px-3 py-2 font-bold text-sky-deep">
-            📷 표지 {v.coverBlob ? "다시 찍기" : "찍기"}
+            📷 표지 {v.coverPhoto ? "다시 찍기" : "찍기"}
           </PhotoButton>
-          {v.coverBlob && v.coverUrl && (
-            <button type="button" onClick={() => set("coverBlob", null)} className="rounded-xl px-3 py-2 text-left font-semibold text-sky-ink/70 ring-1 ring-sky-main/20">
+          {v.coverPhoto && v.coverUrl && (
+            <button type="button" onClick={() => set("coverPhoto", null)} className="rounded-xl px-3 py-2 text-left font-semibold text-sky-ink/70 ring-1 ring-sky-main/20">
               공식 표지로 바꾸기
             </button>
           )}

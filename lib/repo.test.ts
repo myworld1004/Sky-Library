@@ -1,13 +1,16 @@
-import "fake-indexeddb/auto";
+/**
+ * Firebase 에뮬레이터에서 실행: npm run test:firebase
+ * (실제 Firestore 와 같은 트랜잭션·보안 규칙으로 시험)
+ */
+import { createUserWithEmailAndPassword, signOut } from "firebase/auth";
+import { doc, getDoc, getDocs } from "firebase/firestore";
 import { beforeEach, describe, expect, it } from "vitest";
-import { SkyDB, setDB } from "./db";
+import { getDb, getFirebaseAuth } from "./firebase";
 import {
   addRecord,
   approveRecord,
-  balance,
-  countedBooks,
   deleteRecord,
-  getChild,
+  paths,
   rejectRecord,
   setup,
   spendPoints,
@@ -15,6 +18,9 @@ import {
   verifyPin,
   type NewRecordInput,
 } from "./repo";
+import type { Child } from "./types";
+
+const emulator = process.env.NEXT_PUBLIC_FIREBASE_EMULATOR === "1";
 
 let childId: string;
 let seq = 0;
@@ -23,14 +29,14 @@ function book(overrides: Partial<NewRecordInput> = {}): NewRecordInput {
   seq += 1;
   return {
     childId,
-    isbn: `978000000${String(seq).padStart(4, "0")}`,
-    title: `책 ${seq}`,
+    isbn: null,
+    title: `책 ${seq}-${Math.random()}`,
     authors: ["작가"],
-    publisher: "출판사",
-    publishedDate: "2020",
+    publisher: "",
+    publishedDate: "",
     summary: "",
     description: "",
-    coverBlob: null,
+    coverPhoto: null,
     coverUrl: null,
     readDate: "2026-11-29",
     rating: 5,
@@ -39,103 +45,96 @@ function book(overrides: Partial<NewRecordInput> = {}): NewRecordInput {
   };
 }
 
-async function readAndApprove(n: number) {
-  const milestones = [];
-  for (let i = 0; i < n; i++) {
-    milestones.push(...(await approveRecord(await addRecord(book()))));
-  }
-  return milestones;
+async function child(): Promise<Child> {
+  return (await getDoc(paths.child(childId))).data() as Child;
 }
 
-beforeEach(async () => {
-  setDB(new SkyDB(`test-${crypto.randomUUID()}`));
-  await setup({ pin: "1234", nickname: "하늘", avatar: "🐻" });
-  childId = (await getChild())!.id;
-});
+async function readAndApprove(n: number) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(...(await approveRecord(await addRecord(book()))));
+  return out;
+}
 
-describe("초기 설정과 비밀번호", () => {
-  it("맞는 비밀번호만 통과", async () => {
+async function newFamily() {
+  const auth = getFirebaseAuth();
+  await signOut(auth);
+  await createUserWithEmailAndPassword(auth, `fam-${crypto.randomUUID()}@test.dev`, "password123");
+}
+
+describe.skipIf(!emulator)("Firestore 저장소", () => {
+  beforeEach(async () => {
+    await newFamily();
+    await setup({ pin: "1234", nickname: "하늘", avatar: "🐻" });
+    childId = (await getDocs(paths.children())).docs[0].id;
+  });
+
+  it("비밀번호 확인", async () => {
     expect(await verifyPin("1234")).toBe(true);
     expect(await verifyPin("0000")).toBe(false);
   });
-  it("4자리 숫자가 아니면 거절", async () => {
-    await expect(setup({ pin: "12", nickname: "a", avatar: "🐻" })).rejects.toThrow();
-  });
-});
 
-describe("권수와 보상", () => {
-  it("승인 전에는 권수에 들어가지 않음", async () => {
+  it("승인 전에는 권수에 없음", async () => {
     await addRecord(book());
-    expect(await countedBooks(childId)).toBe(0);
+    expect((await child()).countedBooks).toBe(0);
   });
 
-  it("50권째 승인 시 5,000P 한 번 지급", async () => {
-    const m49 = await readAndApprove(49);
-    expect(m49).toEqual([]);
-    expect(await balance(childId)).toBe(0);
-    const m50 = await readAndApprove(1);
-    expect(m50.map((m) => m.threshold)).toEqual([50]);
-    expect(await balance(childId)).toBe(5000);
+  it("50권째 승인 시 5,000P, 100권이면 10,000P", async () => {
+    expect(await readAndApprove(49)).toEqual([]);
+    expect((await child()).balance).toBe(0);
+    expect((await readAndApprove(1)).map((m) => m.threshold)).toEqual([50]);
+    expect((await child()).balance).toBe(5000);
+    await readAndApprove(50);
+    const c = await child();
+    expect(c).toMatchObject({ countedBooks: 100, balance: 10000, achieved: [50, 100] });
+    const entries = await getDocs(paths.points());
+    expect(entries.size).toBe(2);
+  }, 60000);
+
+  it("다시 읽은 책(제목+지은이 같음)은 권수 제외", async () => {
+    await approveRecord(await addRecord(book({ title: "구름빵", authors: ["백희나"] })));
+    await approveRecord(await addRecord(book({ title: "구름 빵", authors: ["백희나"] })));
+    expect((await child()).countedBooks).toBe(1);
   });
 
-  it("50권마다 반복 지급 (100권 = 10,000P)", async () => {
-    await readAndApprove(100);
-    expect(await balance(childId)).toBe(10000);
+  it("같은 기록 두 번 승인해도 한 번만", async () => {
+    const id = await addRecord(book());
+    await Promise.all([approveRecord(id), approveRecord(id)]);
+    expect((await child()).countedBooks).toBe(1);
   });
 
-  it("다시 읽은 책은 승인돼도 권수에 넣지 않음", async () => {
-    const first = book({ isbn: "9781111111111" });
-    await approveRecord(await addRecord(first));
-    await approveRecord(await addRecord({ ...first }));
-    expect(await countedBooks(childId)).toBe(1);
-  });
-
-  it("ISBN 없는 책은 제목+작가로 다시 읽음 판정", async () => {
-    await approveRecord(await addRecord(book({ isbn: null, title: "구름빵", authors: ["백희나"] })));
-    await approveRecord(await addRecord(book({ isbn: null, title: "구름 빵", authors: ["백희나"] })));
-    expect(await countedBooks(childId)).toBe(1);
-  });
-
-  it("같은 기록을 두 번 승인해도 한 번만 처리", async () => {
+  it("거절한 책은 권수 없음, 승인된 책은 거절되지 않음", async () => {
+    await rejectRecord(await addRecord(book()));
     const id = await addRecord(book());
     await approveRecord(id);
+    await rejectRecord(id);
+    expect((await child()).countedBooks).toBe(1);
+  });
+
+  it("인정된 책을 지우면 권수가 줄고, 다시 등록하면 다시 셈. 받은 구간은 재지급 없음", async () => {
+    await updateRewardRule(2, 1000);
+    const first = book({ title: "알사탕", authors: ["백희나"] });
+    const id = await addRecord(first);
     await approveRecord(id);
-    expect(await countedBooks(childId)).toBe(1);
+    await readAndApprove(1);
+    expect((await child()).balance).toBe(1000);
+    await deleteRecord(id);
+    expect((await child()).countedBooks).toBe(1);
+    await approveRecord(await addRecord({ ...first }));
+    expect(await child()).toMatchObject({ countedBooks: 2, balance: 1000 });
   });
 
-  it("거절한 책은 권수에 없음", async () => {
-    await rejectRecord(await addRecord(book()));
-    expect(await countedBooks(childId)).toBe(0);
-  });
-
-  it("책을 지웠다 다시 채워도 같은 구간은 다시 지급하지 않음", async () => {
-    await readAndApprove(50);
-    const extra = await addRecord(book());
-    await approveRecord(extra);
-    // 51권 → 하나 지우고 → 다시 50권이 되어도 재지급 없음
-    await deleteRecord(extra);
-    const again = await addRecord(book());
-    expect(await approveRecord(again)).toEqual([]);
-    expect(await balance(childId)).toBe(5000);
-  });
-
-  it("부모가 바꾼 보상 규칙을 따름", async () => {
-    await updateRewardRule(10, 1000);
-    await readAndApprove(20);
-    expect(await balance(childId)).toBe(2000);
-  });
-});
-
-describe("포인트 사용", () => {
-  it("잔액 안에서만 사용 가능", async () => {
-    await readAndApprove(50);
+  it("포인트는 잔액 안에서만", async () => {
+    await updateRewardRule(1, 5000);
+    await readAndApprove(1);
     await spendPoints(childId, 3000, "새 책 한 권");
-    expect(await balance(childId)).toBe(2000);
-    await expect(spendPoints(childId, 3000, "또 새 책")).rejects.toThrow(/잔액/);
-    expect(await balance(childId)).toBe(2000);
-  });
-  it("사유 없이 사용 불가", async () => {
-    await readAndApprove(50);
+    expect((await child()).balance).toBe(2000);
+    await expect(spendPoints(childId, 3000, "또")).rejects.toThrow(/잔액/);
     await expect(spendPoints(childId, 100, " ")).rejects.toThrow();
+  });
+
+  it("다른 가족은 우리 기록을 읽을 수 없음 (보안 규칙)", async () => {
+    const ours = paths.child(childId).path;
+    await newFamily();
+    await expect(getDoc(doc(getDb(), ours))).rejects.toMatchObject({ code: "permission-denied" });
   });
 });

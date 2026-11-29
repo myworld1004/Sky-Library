@@ -1,6 +1,5 @@
 "use client";
 
-import { useLiveQuery } from "dexie-react-hooks";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useApp } from "@/components/AppProvider";
@@ -8,7 +7,7 @@ import { BookDetail } from "@/components/BookDetail";
 import { CoverImage } from "@/components/CoverImage";
 import { StatusBadge } from "@/components/StatusBadge";
 import { inputClass, ProgressBar } from "@/components/ui";
-import { getDB } from "@/lib/db";
+import { useRecords } from "@/lib/hooks";
 import { nextGoal } from "@/lib/rewards";
 import type { ReadingRecord } from "@/lib/types";
 
@@ -23,13 +22,13 @@ const sorters: Record<Sort, (a: ReadingRecord, b: ReadingRecord) => number> = {
 
 export default function ShelfPage() {
   const { child, settings } = useApp();
-  const records = useLiveQuery(() => getDB().records.where("childId").equals(child.id).toArray(), [child.id]);
+  const records = useRecords(child.id);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const counted = records?.filter((r) => r.status === "approved" && r.counted).length ?? 0;
+  const counted = child.countedBooks;
   const pendingCount = records?.filter((r) => r.status === "pending").length ?? 0;
   const goal = nextGoal(counted, settings.rewardStep);
 
@@ -111,7 +110,7 @@ export default function ShelfPage() {
               <li key={r.id}>
                 <button onClick={() => setOpenId(r.id)} className="block w-full text-left">
                   <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-white shadow-md">
-                    <CoverImage blob={r.coverBlob} url={r.coverUrl} title={r.title} />
+                    <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
                     {r.status !== "approved" || !r.counted ? (
                       <span className="absolute left-1 top-1">
                         <StatusBadge record={r} compact />
