@@ -64,6 +64,68 @@ export function fromGoogle(item: GoogleVolume): BookInfo | null {
   };
 }
 
+/** 국립중앙도서관 ISBN 서지정보 API 응답 한 건 (필드 이름이 대문자/소문자로 올 수 있어 둘 다 받는다) */
+type NlkDoc = Record<string, unknown>;
+const pick = (d: NlkDoc, ...keys: string[]) => {
+  for (const k of keys) {
+    const v = d[k] ?? d[k.toLowerCase()];
+    if (typeof v === "string" && v.trim()) return v.trim();
+  }
+  return "";
+};
+
+/** "지은이: 백희나 ; 그림: 백희나" → ["백희나"] */
+export function nlkAuthors(raw: string): string[] {
+  const role = /\s*(글\s*[·/]\s*그림|그림\s*[·/]\s*글|지은이|글|그림|저자|지음|옮긴이|옮김|역자|엮은이|엮음|저|역|편|공저)\s*[:：]?\s*/;
+  const names = raw
+    .split(/[;,/]/)
+    .map((part) => {
+      let x = part.trim();
+      for (let i = 0; i < 3; i++) {
+        x = x.replace(new RegExp(`^${role.source}`), "").replace(new RegExp(`${role.source}$`), "").trim();
+      }
+      return x;
+    })
+    .filter(Boolean);
+  return [...new Set(names)];
+}
+
+export function fromNlk(d: NlkDoc): BookInfo | null {
+  const title = pick(d, "TITLE");
+  if (!title) return null;
+  const date = pick(d, "PUBLISH_PREDATE", "REAL_PUBLISH_DATE");
+  const cover = pick(d, "TITLE_URL");
+  return {
+    isbn: toIsbn13(pick(d, "EA_ISBN", "ISBN")) ?? pickIsbn(pick(d, "SET_ISBN")),
+    title,
+    authors: nlkAuthors(pick(d, "AUTHOR")),
+    publisher: pick(d, "PUBLISHER"),
+    publishedDate: /^\d{8}$/.test(date) ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}` : date,
+    description: "",
+    coverUrl: cover ? cover.replace(/^http:/, "https:") : null,
+  };
+}
+
+async function searchNlk(isbn: string): Promise<BookInfo[]> {
+  const key = process.env.NLK_API_KEY;
+  if (!key) return [];
+  const url = new URL("https://www.nl.go.kr/seoji/SearchApi.do");
+  url.searchParams.set("cert_key", key);
+  url.searchParams.set("result_style", "json");
+  url.searchParams.set("page_no", "1");
+  url.searchParams.set("page_size", String(MAX_RESULTS));
+  url.searchParams.set("isbn", isbn);
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`국립중앙도서관 검색 오류 (${res.status})`);
+  const data = (await res.json()) as { docs?: NlkDoc[]; DOCS?: NlkDoc[] };
+  return (data.docs ?? data.DOCS ?? []).map(fromNlk).filter((b): b is BookInfo => !!b);
+}
+
+/** 바코드(ISBN)로 책 정보를 찾을 수 있는지 (키가 하나라도 있으면) */
+export function isbnLookupEnabled(): boolean {
+  return !!(process.env.NLK_API_KEY || process.env.KAKAO_REST_API_KEY || process.env.GOOGLE_BOOKS_API_KEY);
+}
+
 async function searchKakao(query: string, target: "isbn" | "title" | null): Promise<BookInfo[]> {
   const key = process.env.KAKAO_REST_API_KEY;
   if (!key) return [];
@@ -115,6 +177,7 @@ export async function findByIsbn(raw: string): Promise<BookInfo[]> {
   const isbn = toIsbn13(raw);
   if (!isbn) return [];
   const books = await firstNonEmpty([
+    () => searchNlk(isbn),
     () => searchKakao(isbn, "isbn"),
     () => searchGoogle(`isbn:${isbn}`),
   ]);
