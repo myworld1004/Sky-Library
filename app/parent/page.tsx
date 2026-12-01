@@ -152,8 +152,33 @@ function ApprovalSection() {
     }
   }
 
+  const [bulk, setBulk] = useState(false);
+  async function approveAll(list: ReadingRecord[]) {
+    if (!confirm(`확인 중인 책 ${list.length}권을 모두 인정할까요?`)) return;
+    setBulk(true);
+    const reached: number[] = [];
+    let done = 0;
+    try {
+      for (const r of list) {
+        const ms = await approveRecord(r.id);
+        reached.push(...ms.map((m) => m.threshold));
+        done++;
+      }
+      toast(`${done}권 인정 완료${reached.length ? ` · 🎉 ${reached.at(-1)}권 달성!` : ""}`);
+    } catch {
+      toast(`${done}권까지 인정했어요. 인터넷 연결을 확인하고 나머지를 다시 해주세요.`);
+    } finally {
+      setBulk(false);
+    }
+  }
+
   return (
     <Card title={`읽음 인정 대기 ${pending?.length ? `(${pending.length})` : ""}`}>
+      {pending && pending.length > 1 && (
+        <Button className="mb-4 w-full" disabled={bulk} onClick={() => approveAll(pending)}>
+          {bulk ? "인정하는 중…" : `✅ 모두 인정 (${pending.length}권)`}
+        </Button>
+      )}
       {!pending?.length ? (
         <p className="text-sky-ink/65">확인할 책이 없어요.</p>
       ) : (
