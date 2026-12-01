@@ -4,6 +4,7 @@ import { blobToBase64 } from "./image";
 export interface ServerConfig {
   ai: boolean;
   bookSource: "kakao" | "google";
+  isbnLookup: boolean;
 }
 
 export class ApiError extends Error {
@@ -29,7 +30,7 @@ async function call<T>(input: string, init?: RequestInit): Promise<T> {
 
 let configPromise: Promise<ServerConfig> | null = null;
 export function getServerConfig(): Promise<ServerConfig> {
-  configPromise ??= call<ServerConfig>("/api/config").catch(() => ({ ai: false, bookSource: "google" as const }));
+  configPromise ??= call<ServerConfig>("/api/config").catch(() => ({ ai: false, bookSource: "google" as const, isbnLookup: false }));
   return configPromise;
 }
 

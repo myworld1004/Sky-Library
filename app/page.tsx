@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { inputClass, ProgressBar, Sheet } from "@/components/ui";
 import { useRecords } from "@/lib/hooks";
 import { nextGoal } from "@/lib/rewards";
+import { booksByDay, currentStreak } from "@/lib/report";
 import type { ReadingRecord } from "@/lib/types";
 
 type Filter = "all" | "pending" | "approved";
@@ -55,10 +56,12 @@ export default function ShelfPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
   const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const [month, setMonth] = useState<string | null>(null); // "2026-11"
   const [openId, setOpenId] = useState<string | null>(null);
 
   const counted = child.countedBooks;
+  const streak = useMemo(() => currentStreak(new Set(booksByDay(records ?? []).keys())), [records]);
   const pendingCount = records?.filter((r) => r.status === "pending").length ?? 0;
   const goal = nextGoal(counted, settings.rewardStep);
 
@@ -124,6 +127,12 @@ export default function ShelfPage() {
           {(child.startingBooks ?? 0) > 0 && <p className="text-xs opacity-85">앱 쓰기 전에 읽은 {child.startingBooks}권 포함</p>}
           {pendingCount > 0 && <p className="text-xs opacity-85">부모님 확인을 기다리는 책 {pendingCount}권</p>}
         </div>
+        <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/20 pt-3">
+          <span className="text-sm font-bold">{streak > 0 ? `🔥 ${streak}일 연속 읽는 중` : "🌱 연속 기록에 도전!"}</span>
+          <Link href="/report" className="shrink-0 rounded-full bg-white/20 px-3 py-1.5 text-sm font-bold hover:bg-white/30">
+            📒 달력·리포트 ›
+          </Link>
+        </div>
       </header>
 
       {records && records.length === 0 ? (
@@ -138,7 +147,6 @@ export default function ShelfPage() {
       ) : (
         <>
           <div className="space-y-3">
-            <input className={inputClass} type="search" placeholder="🔍 제목이나 지은이로 찾기" value={query} onChange={(e) => setQuery(e.target.value)} />
             <div className="flex items-center justify-between gap-2">
               <div className="flex gap-1.5" role="tablist">
                 {([
@@ -151,24 +159,35 @@ export default function ShelfPage() {
                     role="tab"
                     aria-selected={filter === key}
                     onClick={() => setFilter(key)}
-                    className={`rounded-full px-3 py-1.5 text-sm font-bold ${filter === key ? "bg-sky-main text-white" : "bg-white text-sky-ink/70"}`}
+                    className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-bold ${filter === key ? "bg-sky-main text-white" : "bg-white text-sky-ink/70"}`}
                   >
                     {label}
                   </button>
                 ))}
               </div>
-              <select aria-label="정렬" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="rounded-full bg-white px-3 py-1.5 text-sm font-semibold">
-                <option value="recent">최근 읽은 순</option>
-                <option value="title">제목순</option>
-                <option value="rating">별점순</option>
-              </select>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    if (searching) setQuery("");
+                    setSearching(!searching);
+                  }}
+                  aria-label={searching ? "검색 닫기" : "제목이나 지은이로 찾기"}
+                  aria-expanded={searching}
+                  className={`grid h-8 w-8 place-items-center rounded-full text-sm ${searching || query ? "bg-sky-main text-white" : "bg-white"}`}
+                >
+                  {searching ? "✕" : "🔍"}
+                </button>
+                <select aria-label="정렬" value={sort} onChange={(e) => setSort(e.target.value as Sort)} className="rounded-full bg-white px-2.5 py-1.5 text-sm font-semibold">
+                  <option value="recent">최근 순</option>
+                  <option value="title">제목순</option>
+                  <option value="rating">별점순</option>
+                </select>
+              </div>
             </div>
+            {searching && (
+              <input className={inputClass} type="search" placeholder="제목이나 지은이로 찾기" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+            )}
           </div>
-
-          <Link href="/report" className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 font-bold shadow-sm">
-            <span>📒 독서 달력 · {new Date().getMonth() + 1}월 리포트</span>
-            <span className="text-sky-ink/40" aria-hidden>›</span>
-          </Link>
 
           {months.length > 0 && (
             <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="tablist" aria-label="읽은 달">
