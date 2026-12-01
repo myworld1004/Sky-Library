@@ -35,6 +35,19 @@ function monthLabel(ym: string): string {
   return Number(m[1]) === new Date().getFullYear() ? `${Number(m[2])}월` : `${m[1]}년 ${Number(m[2])}월`;
 }
 
+function MonthChip({ active, onClick, label, n }: { active: boolean; onClick: () => void; label: string; n: number }) {
+  return (
+    <button
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={`shrink-0 rounded-2xl px-3 py-1.5 text-sm font-bold ${active ? "bg-sky-deep text-white" : "bg-white text-sky-ink/70"}`}
+    >
+      {label} <span className={active ? "text-sun" : "text-sky-deep"}>{n}권</span>
+    </button>
+  );
+}
+
 export default function ShelfPage() {
   const { child, kids, selectChild, settings } = useApp();
   const [switching, setSwitching] = useState(false);
@@ -42,32 +55,36 @@ export default function ShelfPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("recent");
   const [query, setQuery] = useState("");
+  const [month, setMonth] = useState<string | null>(null); // "2026-11"
   const [openId, setOpenId] = useState<string | null>(null);
 
   const counted = child.countedBooks;
   const pendingCount = records?.filter((r) => r.status === "pending").length ?? 0;
   const goal = nextGoal(counted, settings.rewardStep);
 
-  const shown = useMemo(() => {
+  // 상태·검색으로 거른 책 (월 버튼의 권수는 이 기준)
+  const matched = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (records ?? [])
       .filter((r) => filter === "all" || r.status === filter)
-      .filter((r) => !q || r.title.toLowerCase().includes(q) || r.authors.some((a) => a.toLowerCase().includes(q)))
-      .sort(sorters[sort]);
-  }, [records, filter, sort, query]);
+      .filter((r) => !q || r.title.toLowerCase().includes(q) || r.authors.some((a) => a.toLowerCase().includes(q)));
+  }, [records, filter, query]);
 
-  // 최근 읽은 순일 때는 달마다 묶어서 보여준다
-  const groups = useMemo(() => {
-    if (sort !== "recent") return [{ key: "all", label: "", items: shown }];
-    const out: { key: string; label: string; items: ReadingRecord[] }[] = [];
-    for (const r of shown) {
+  // 월별 버튼: 최근 달부터 "12월 · 3권"
+  const months = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const r of matched) {
       const key = r.readDate.slice(0, 7);
-      const last = out.at(-1);
-      if (last?.key === key) last.items.push(r);
-      else out.push({ key, label: monthLabel(key), items: [r] });
+      count.set(key, (count.get(key) ?? 0) + 1);
     }
-    return out;
-  }, [shown, sort]);
+    return [...count.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([key, n]) => ({ key, label: monthLabel(key), n }));
+  }, [matched]);
+  const activeMonth = month && months.some((m) => m.key === month) ? month : null;
+
+  const shown = useMemo(
+    () => matched.filter((r) => !activeMonth || r.readDate.startsWith(activeMonth)).sort(sorters[sort]),
+    [matched, activeMonth, sort],
+  );
 
   const open = records?.find((r) => r.id === openId) ?? null;
 
@@ -148,40 +165,39 @@ export default function ShelfPage() {
             </div>
           </div>
 
-          {groups.map((g) => (
-            <section key={g.key} aria-label={g.label} className="space-y-3">
-              {g.label && (
-                <h2 className="flex items-baseline gap-2 border-b border-sky-main/15 pb-1.5">
-                  <span className="text-lg font-extrabold">{g.label}</span>
-                  <span className="text-sm font-bold text-sky-deep">{g.items.length}권</span>
-                </h2>
-              )}
-              <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
-                {g.items.map((r) => (
-                  <li key={r.id}>
-                    <button onClick={() => setOpenId(r.id)} className="block w-full text-left">
-                      <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-white shadow-md">
-                        <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
-                        {r.status !== "approved" || !r.counted ? (
-                          <span className="absolute left-1 top-1">
-                            <StatusBadge record={r} compact />
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-1.5 truncate text-sm font-bold">{r.title}</p>
-                      <p className="flex items-center justify-between gap-1 text-[11px] leading-tight">
-                        <span className="text-sky-ink/60">{shortDate(r.readDate)}</span>
-                        <span className="text-[#f5a300]" aria-label={`별 ${r.rating}개`}>
-                          {"★".repeat(r.rating)}
-                          <span className="text-sky-ink/20">{"★".repeat(Math.max(0, 5 - r.rating))}</span>
-                        </span>
-                      </p>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+          {months.length > 0 && (
+            <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="tablist" aria-label="읽은 달">
+              <MonthChip active={!activeMonth} onClick={() => setMonth(null)} label="모든 달" n={matched.length} />
+              {months.map((m) => (
+                <MonthChip key={m.key} active={activeMonth === m.key} onClick={() => setMonth(m.key)} label={m.label} n={m.n} />
+              ))}
+            </div>
+          )}
+
+          <ul className="grid grid-cols-3 gap-x-3 gap-y-5">
+            {shown.map((r) => (
+              <li key={r.id}>
+                <button onClick={() => setOpenId(r.id)} className="block w-full text-left">
+                  <div className="relative aspect-[2/3] overflow-hidden rounded-xl bg-white shadow-md">
+                    <CoverImage photo={r.coverPhoto} url={r.coverUrl} title={r.title} />
+                    {r.status !== "approved" || !r.counted ? (
+                      <span className="absolute left-1 top-1">
+                        <StatusBadge record={r} compact />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="mt-1.5 truncate text-sm font-bold">{r.title}</p>
+                  <p className="flex items-center justify-between gap-1 text-[11px] leading-tight">
+                    <span className="text-sky-ink/60">{shortDate(r.readDate)}</span>
+                    <span className="text-[#f5a300]" aria-label={`별 ${r.rating}개`}>
+                      {"★".repeat(r.rating)}
+                      <span className="text-sky-ink/20">{"★".repeat(Math.max(0, 5 - r.rating))}</span>
+                    </span>
+                  </p>
+                </button>
+              </li>
+            ))}
+          </ul>
           {records && shown.length === 0 && <p className="py-8 text-center text-sky-ink/60">조건에 맞는 책이 없어요.</p>}
         </>
       )}
