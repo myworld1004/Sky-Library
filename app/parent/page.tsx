@@ -37,6 +37,7 @@ import {
 } from "@/lib/repo";
 import type { Child, ReadingRecord } from "@/lib/types";
 import { nextGoal } from "@/lib/rewards";
+import { disablePush, enablePush, myPushToken, pushSupport, type PushSupport } from "@/lib/client/push";
 import { backupFileName, booksCsv, pointsCsv } from "@/lib/export";
 import { saveFile } from "@/lib/client/save";
 
@@ -99,6 +100,7 @@ function ParentMenu() {
         </Button>
       </div>
       <ApprovalSection />
+      <NotifySection />
       <SpendSection />
       <RuleSection />
       <ExportSection />
@@ -126,6 +128,64 @@ function KidTag({ kid }: { kid: Child | undefined }) {
     <span className="inline-block rounded-full bg-sky-soft px-2 py-0.5 text-xs font-bold text-sky-deep">
       {kid.avatar} {kid.nickname}
     </span>
+  );
+}
+
+function NotifySection() {
+  const { familyId, toast } = useApp();
+  const [support, setSupport] = useState<PushSupport | null>(null);
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    pushSupport().then((s) => {
+      setSupport(s);
+      setOn(!!myPushToken() && typeof Notification !== "undefined" && Notification.permission === "granted");
+    });
+  }, []);
+
+  if (!support || support === "not-configured") return null;
+  return (
+    <Card title="🔔 새 책 알림">
+      {support === "needs-install" && (
+        <p className="text-sm text-sky-ink/70">아이폰은 사파리 <b>공유 → 홈 화면에 추가</b>로 설치한 앱에서만 알림을 받을 수 있어요. 홈 화면의 Sky Library 아이콘으로 열어서 여기서 켜주세요.</p>
+      )}
+      {support === "unsupported" && <p className="text-sm text-sky-ink/70">이 브라우저는 알림을 지원하지 않아요. 크롬이나 삼성 인터넷으로 열어주세요.</p>}
+      {support === "ok" && (
+        <>
+          <p className="mb-3 text-sm text-sky-ink/70">
+            {on ? "이 폰으로 알림이 와요. 아이가 책을 올리면 바로 알려드려요." : "켜 두면 아이가 책을 올릴 때 이 폰으로 알림이 와요. 엄마·아빠 폰에서 각각 켜주세요."}
+          </p>
+          <Button
+            variant={on ? "secondary" : "primary"}
+            className="w-full"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError(null);
+              try {
+                if (on) {
+                  await disablePush(familyId);
+                  setOn(false);
+                  toast("이 폰의 알림을 껐어요.");
+                } else {
+                  await enablePush(familyId);
+                  setOn(true);
+                  toast("이 폰에서 새 책 알림을 받아요.");
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "알림을 켜지 못했어요.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "잠시만요…" : on ? "이 폰에서 알림 끄기" : "이 폰에서 알림 받기"}
+          </Button>
+          {error && <p className="mt-2 text-sm font-semibold text-berry">{error}</p>}
+        </>
+      )}
+    </Card>
   );
 }
 

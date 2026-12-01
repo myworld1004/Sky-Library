@@ -9,6 +9,7 @@ import { Button } from "@/components/ui";
 import { getServerConfig, lookupIsbn, trimDescription } from "@/lib/client/api";
 import { findIsbnInImage } from "@/lib/client/barcode";
 import { photoToDataUrl, resizeImage } from "@/lib/client/image";
+import { notifyNewBook } from "@/lib/client/push";
 import { addRecord } from "@/lib/repo";
 
 /**
@@ -22,7 +23,7 @@ type Step =
   | { kind: "done"; title: string };
 
 export default function AddPage() {
-  const { child, kids } = useApp();
+  const { child, kids, familyId } = useApp();
   const [step, setStep] = useState<Step>({ kind: "start" });
   const [isbnLookup, setIsbnLookup] = useState(false);
   const found = useRef<{ isbn: string | null; description: string }>({ isbn: null, description: "" });
@@ -81,6 +82,7 @@ export default function AddPage() {
 
   async function save(values: BookFormValues) {
     await addRecord({ ...values, childId: child.id, isbn: found.current.isbn, description: found.current.description });
+    void notifyNewBook(familyId, child.nickname, values.title);
     setStep({ kind: "done", title: values.title });
   }
 
