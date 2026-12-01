@@ -165,6 +165,11 @@ export default function ShelfPage() {
             </div>
           </div>
 
+          <Link href="/report" className="flex items-center justify-between rounded-2xl bg-white px-4 py-3 font-bold shadow-sm">
+            <span>📒 독서 달력 · {new Date().getMonth() + 1}월 리포트</span>
+            <span className="text-sky-ink/40" aria-hidden>›</span>
+          </Link>
+
           {months.length > 0 && (
             <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="tablist" aria-label="읽은 달">
               <MonthChip active={!activeMonth} onClick={() => setMonth(null)} label="모든 달" n={matched.length} />
