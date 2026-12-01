@@ -219,6 +219,34 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     expect(await child()).toMatchObject({ countedBooks: 2, balance: 5000 });
   });
 
+  it("책 몬스터: 5권마다 알이 깨어나고, 못 만난 친구부터 만나며, 시작 권수·삭제로는 더 안 깨어남", async () => {
+    await setStartingBooks(childId, 38);
+    await readAndApprove(4);
+    expect((await child()).hatched ?? 0).toBe(0);
+    await readAndApprove(1);
+    let c = await child();
+    expect(c.hatched).toBe(1);
+    expect(c.unseenHatches).toHaveLength(1);
+    expect(Object.values(c.monsters ?? {})).toEqual([1]);
+
+    // 지웠다 다시 채워도 같은 알이 두 번 깨어나지 않음
+    const extra = await addRecord(book());
+    await approveRecord(extra);
+    await deleteRecord(extra);
+    await readAndApprove(1);
+    expect((await child()).hatched).toBe(1);
+
+    await readAndApprove(4 + 5 * 11); // 6 + 59 = 총 65권 → 13마리
+    c = await child();
+    expect(c.hatched).toBe(13);
+    expect(Object.keys(c.monsters ?? {})).toHaveLength(12); // 12종 모두 먼저 만남
+    expect(Object.values(c.monsters ?? {}).reduce((a, b) => a + b, 0)).toBe(13);
+
+    await resetChild(childId);
+    c = await child();
+    expect(c).toMatchObject({ hatched: 0, monsters: {}, unseenHatches: [] });
+  }, 120000);
+
   describe("앱 쓰기 전에 읽은 책", () => {
     it("38권으로 시작 → 12권 더 인정하면 50권 보상", async () => {
       await setStartingBooks(childId, 38);
