@@ -20,6 +20,14 @@ const sorters: Record<Sort, (a: ReadingRecord, b: ReadingRecord) => number> = {
   rating: (a, b) => b.rating - a.rating || b.createdAt - a.createdAt,
 };
 
+/** "2026-11-29" → 올해면 "11.29", 다른 해면 "25.11.29" */
+function shortDate(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return ymd;
+  const md = `${Number(m[2])}.${Number(m[3])}`;
+  return Number(m[1]) === new Date().getFullYear() ? md : `${m[1].slice(2)}.${md}`;
+}
+
 export default function ShelfPage() {
   const { child, kids, selectChild, settings } = useApp();
   const [switching, setSwitching] = useState(false);
@@ -133,6 +141,13 @@ export default function ShelfPage() {
                     ) : null}
                   </div>
                   <p className="mt-1.5 truncate text-sm font-bold">{r.title}</p>
+                  <p className="flex items-center justify-between gap-1 text-[11px] leading-tight">
+                    <span className="text-sky-ink/60">{shortDate(r.readDate)}</span>
+                    <span className="text-[#f5a300]" aria-label={`별 ${r.rating}개`}>
+                      {"★".repeat(r.rating)}
+                      <span className="text-sky-ink/20">{"★".repeat(Math.max(0, 5 - r.rating))}</span>
+                    </span>
+                  </p>
                 </button>
               </li>
             ))}
