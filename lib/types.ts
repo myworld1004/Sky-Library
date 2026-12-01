@@ -45,6 +45,10 @@ export interface Child {
   balance: number; // 포인트 잔액
   achieved: number[]; // 이미 지급한(또는 앱 쓰기 전에 지난) 구간 (50, 100 …)
   startingBooks?: number; // 앱을 쓰기 전에 읽은 책 (권수에 포함)
+  /** 책 몬스터 도감: 친구 id → 만난 횟수 */
+  monsters?: Record<string, number>;
+  hatched?: number; // 지금까지 깨어난 알 수
+  unseenHatches?: string[]; // 아직 아이에게 보여주지 않은 새 친구들
 }
 
 export interface Settings {

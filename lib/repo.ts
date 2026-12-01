@@ -20,6 +20,7 @@ import {
   verifyBeforeUpdateEmail,
 } from "firebase/auth";
 import { getDb, getFirebaseAuth } from "./firebase";
+import { hatchesDue, pickSpecies } from "./monsters";
 import { bookKey, newThresholds } from "./rewards";
 import {
   DEFAULT_REWARD_POINTS,
@@ -228,10 +229,22 @@ export async function approveRecord(id: string): Promise<Milestone[]> {
       const entry: PointEntry = { id: newId(), childId: record.childId, amount: points, kind: "milestone", reason: `${m.threshold}권 달성 보상`, createdAt: now };
       tx.set(doc(paths.points(), entry.id), entry);
     }
+    // 책 몬스터: 앱에서 인정된 책 5권마다 알이 깨어난다 (시작 권수는 제외)
+    const monsters = { ...(child.monsters ?? {}) };
+    const hatchedBefore = child.hatched ?? 0;
+    const newFriends: string[] = [];
+    for (let i = hatchesDue(countedBooks - (child.startingBooks ?? 0), hatchedBefore); i > 0; i--) {
+      const id = pickSpecies(monsters);
+      monsters[id] = (monsters[id] ?? 0) + 1;
+      newFriends.push(id);
+    }
     tx.update(childRef, {
       countedBooks,
       balance: child.balance + points * created.length,
       achieved: [...child.achieved, ...created.map((m) => m.threshold)],
+      ...(newFriends.length
+        ? { monsters, hatched: hatchedBefore + newFriends.length, unseenHatches: [...(child.unseenHatches ?? []), ...newFriends] }
+        : {}),
     });
     return created;
   });
@@ -726,6 +739,11 @@ export async function resetChild(childId: string): Promise<{ records: number; po
     refs.slice(i, i + 400).forEach((r) => batch.delete(r));
     await batch.commit();
   }
-  await updateDoc(childRef, { countedBooks: 0, balance: 0, achieved: [], startingBooks: 0 });
+  await updateDoc(childRef, { countedBooks: 0, balance: 0, achieved: [], startingBooks: 0, monsters: {}, hatched: 0, unseenHatches: [] });
   return { records: records.size, points: points.size, milestones: milestones.size };
+}
+
+/** 새 친구 만남 화면을 봤다고 표시 */
+export async function markHatchesSeen(childId: string) {
+  await updateDoc(paths.child(childId), { unseenHatches: [] });
 }
