@@ -27,6 +27,7 @@ import {
   type DeletePlan,
   removeMember,
   resetChild,
+  settleRewards,
   setStartingBooks,
   type Invite,
   rejectRecord,
@@ -90,7 +91,27 @@ function PinGate() {
 }
 
 function ParentMenu() {
-  const { lockParent } = useApp();
+  const { lockParent, kids, settings, toast } = useApp();
+  // 예전 버전에서 빠진 보상이 있으면 부모 메뉴를 열 때 채워준다 (같은 구간은 한 번만)
+  const kidIds = kids.map((k) => k.id).join(",");
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const paid: string[] = [];
+      for (const k of kids) {
+        const due = await settleRewards(k.id).catch(() => []);
+        if (due.length) paid.push(`${kids.length > 1 ? `${k.nickname} ` : ""}${due.at(-1)}권`);
+      }
+      if (alive && paid.length) {
+        toast(`🎉 빠졌던 보상을 지급했어요: ${paid.join(", ")} 달성 (+${settings.rewardPoints.toLocaleString()}P씩)`);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // 아이 목록이 바뀔 때만 다시 확인
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kidIds]);
   return (
     <main className="space-y-6 p-4">
       <div className="flex items-center justify-between">

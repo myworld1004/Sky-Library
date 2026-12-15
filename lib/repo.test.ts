@@ -7,6 +7,7 @@ import { deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/fir
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, getFirebaseAuth } from "./firebase";
 import {
+  settleRewards,
   changeEmail,
   changePassword,
   deleteAccount,
@@ -203,10 +204,11 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     await spendPoints(childId, 1000, "과자");
     await setStartingBooks(childId, 10);
     await approveRecord(await addRecord(book({ childId: sibling })));
-    expect(await child()).toMatchObject({ countedBooks: 12, balance: 4000 });
+    // 시작 10권 + 인정 2권 = 12권 → 12권 구간은 시작 권수를 넘어서 닿았으니 바로 지급
+    expect(await child()).toMatchObject({ countedBooks: 12, balance: 9000 });
 
     const removed = await resetChild(childId);
-    expect(removed).toEqual({ records: 3, points: 2, milestones: 1 });
+    expect(removed).toEqual({ records: 3, points: 3, milestones: 2 });
     expect(await child()).toMatchObject({ countedBooks: 0, balance: 0, achieved: [], startingBooks: 0 });
     const left = (await getDocs(paths.records())).docs.map((d) => d.data());
     expect(left.every((r) => r.childId === sibling)).toBe(true);
@@ -246,6 +248,26 @@ describe.skipIf(!emulator)("Firestore 저장소", () => {
     c = await child();
     expect(c).toMatchObject({ hatched: 0, monsters: {}, unseenHatches: [] });
   }, 120000);
+
+  describe("보상 누락", () => {
+    it("인정 2권 뒤에 시작 권수를 48로 저장해 50권이 되면 그때 바로 5,000P", async () => {
+      await readAndApprove(2);
+      await setStartingBooks(childId, 48);
+      expect(await child()).toMatchObject({ countedBooks: 50, balance: 5000, achieved: [50] });
+      const ms = (await getDocs(paths.milestones())).docs.map((d) => d.data().threshold);
+      expect(ms).toEqual([50]);
+    });
+
+    it("이미 누락된 보상은 settleRewards 로 채워지고, 두 번 해도 한 번만", async () => {
+      await readAndApprove(2);
+      // 예전 버전처럼 지급 없이 권수만 50이 된 상태를 만든다
+      await updateDoc(paths.child(childId), { countedBooks: 50, startingBooks: 48 });
+      expect((await child()).balance).toBe(0);
+      expect(await settleRewards(childId)).toEqual([50]);
+      expect(await settleRewards(childId)).toEqual([]);
+      expect(await child()).toMatchObject({ balance: 5000, achieved: [50] });
+    });
+  });
 
   describe("앱 쓰기 전에 읽은 책", () => {
     it("38권으로 시작 → 12권 더 인정하면 50권 보상", async () => {
