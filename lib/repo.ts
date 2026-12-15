@@ -640,6 +640,7 @@ export async function applyRestore(plan: RestorePlan): Promise<void> {
     await batch.commit();
   }
   await recomputeAll();
+  for (const c of (await getDocs(paths.children())).docs) await settleRewards(c.id);
 }
 
 /** 기록 전체로 아이별 권수·잔액·지급 구간·다시 읽음 표시를 다시 맞춘다 */
@@ -701,13 +702,60 @@ export async function setStartingBooks(childId: string, books: number) {
     if (!snap.exists()) throw new Error("아이 프로필을 찾을 수 없어요.");
     const child = snap.data() as Child;
     const step = settingsSnap.data()?.rewardStep ?? DEFAULT_REWARD_STEP;
+    const points = settingsSnap.data()?.rewardPoints ?? DEFAULT_REWARD_POINTS;
     const before = child.startingBooks ?? 0;
+    const countedBooks = Math.max(0, child.countedBooks + books - before);
+    // 시작 권수 안에 든 구간은 포인트 없이 지나가고, 시작 권수 + 인정된 책으로 새로 닿은 구간은 바로 지급
     const skipped = newThresholds(books, step, child.achieved);
+    const achieved = [...child.achieved, ...skipped];
+    const earned = grantMilestones(tx, childId, newThresholds(countedBooks, step, achieved), points);
     tx.update(childRef, {
       startingBooks: books,
-      countedBooks: Math.max(0, child.countedBooks + books - before),
-      achieved: [...child.achieved, ...skipped].sort((a, b) => a - b),
+      countedBooks,
+      balance: child.balance + points * earned.length,
+      achieved: [...achieved, ...earned.map((m) => m.threshold)].sort((a, b) => a - b),
     });
+  });
+}
+
+/** 구간 달성 기록과 포인트 내역을 트랜잭션에 쓴다 (잔액·achieved 갱신은 호출한 쪽에서) */
+function grantMilestones(
+  tx: Parameters<Parameters<typeof runTransaction>[1]>[0],
+  childId: string,
+  thresholds: number[],
+  points: number,
+): Milestone[] {
+  const now = Date.now();
+  return thresholds.map((threshold) => {
+    const m: Milestone = { id: `${childId}_${threshold}`, childId, threshold, points, achievedAt: now, celebrated: false };
+    tx.set(doc(paths.milestones(), m.id), m);
+    const entry: PointEntry = { id: newId(), childId, amount: points, kind: "milestone", reason: `${threshold}권 달성 보상`, createdAt: now };
+    tx.set(doc(paths.points(), entry.id), entry);
+    return m;
+  });
+}
+
+/**
+ * 지금 권수로 닿았는데 아직 지급되지 않은 보상을 채운다 (예전 버전에서 누락된 경우 등).
+ * 두 번 불러도 같은 구간은 한 번만 지급한다. 새로 지급한 구간을 돌려준다.
+ */
+export async function settleRewards(childId: string): Promise<number[]> {
+  const childRef = paths.child(childId);
+  const settingsRef = paths.settings();
+  return runTransaction(getDb(), async (tx) => {
+    const [snap, settingsSnap] = await Promise.all([tx.get(childRef), tx.get(settingsRef)]);
+    if (!snap.exists()) return [];
+    const child = snap.data() as Child;
+    const step = settingsSnap.data()?.rewardStep ?? DEFAULT_REWARD_STEP;
+    const points = settingsSnap.data()?.rewardPoints ?? DEFAULT_REWARD_POINTS;
+    const due = newThresholds(child.countedBooks, step, child.achieved);
+    if (!due.length) return [];
+    grantMilestones(tx, childId, due, points);
+    tx.update(childRef, {
+      balance: child.balance + points * due.length,
+      achieved: [...child.achieved, ...due].sort((a, b) => a - b),
+    });
+    return due;
   });
 }
 
